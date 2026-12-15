@@ -177,28 +177,10 @@ namespace ScrcpyGui.Services
                 return devices;
             }
 
-            var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             var deviceTasks = new List<Task<AdbDevice?>>();
-
-            foreach (var line in lines)
+            foreach (var entry in AdbDeviceParser.Parse(output))
             {
-                // Skip header line
-                if (line.StartsWith("List of devices")) continue;
-
-                var match = Regex.Match(line, @"^([^\s]+)\s+([^\s]+)");
-                if (match.Success)
-                {
-                    var serial = match.Groups[1].Value;
-                    var status = match.Groups[2].Value;
-
-                    if (!IsDeviceStatus(status))
-                    {
-                        continue;
-                    }
-
-                    var listedModel = ExtractListedModel(line);
-                    deviceTasks.Add(GetDeviceDetailsAsync(serial, status, listedModel));
-                }
+                deviceTasks.Add(GetDeviceDetailsAsync(entry.Serial, entry.Status, entry.ListedModel));
             }
 
             var results = await Task.WhenAll(deviceTasks);
@@ -206,67 +188,96 @@ namespace ScrcpyGui.Services
             {
                 if (dev != null)
                 {
+                    if (!AdbDeviceParser.IsMdnsEndpoint(dev.Serial) && !IsNetworkSerial(dev.Serial))
+                    {
+                        dev.HardwareSerial = dev.Serial;
+                    }
+
                     devices.Add(dev);
+                }
+            }
+
+            if (devices.Any(d => AdbDeviceParser.IsMdnsEndpoint(d.Serial)))
+            {
+                var lookups = devices
+                    .Where(d => d.IsAuthorized && IsNetworkSerial(d.Serial) && !AdbDeviceParser.IsMdnsEndpoint(d.Serial))
+                    .Select(async d =>
+                    {
+                        var hardwareSerial = await TryGetHardwareSerialAsync(d.Serial);
+                        if (!string.IsNullOrEmpty(hardwareSerial))
+                        {
+                            d.HardwareSerial = hardwareSerial;
+                        }
+                    });
+                await Task.WhenAll(lookups);
+
+                var redundantAliases = AdbDeviceParser.FindRedundantMdnsAliases(
+                    devices.Select(d => new AdbEndpoint(d.Serial, d.Status, d.HardwareSerial)));
+                if (redundantAliases.Count > 0)
+                {
+                    devices.RemoveAll(d => redundantAliases.Contains(d.Serial));
                 }
             }
 
             return devices;
         }
 
+        private static bool IsNetworkSerial(string serial)
+        {
+            return serial.Contains('.') || serial.Contains(':');
+        }
+
+        private async Task<string?> TryGetHardwareSerialAsync(string serial)
+        {
+            var result = await RunAdbCommandDetailedAsync(1500, "-s", serial, "shell", "getprop", "ro.serialno");
+            if (result.ExitCode != 0 || IsAdbErrorOutput(result.Stdout))
+            {
+                return null;
+            }
+
+            var value = result.Stdout.Trim();
+            return value.Length is > 0 and <= 128 && !value.Any(char.IsWhiteSpace) ? value : null;
+        }
+
         private async Task<AdbDevice?> GetDeviceDetailsAsync(string serial, string status, string? listedModel)
         {
+            var model = string.IsNullOrWhiteSpace(listedModel) ? null : listedModel.Replace('_', ' ');
             var device = new AdbDevice
             {
                 Serial = serial,
-                Model = string.IsNullOrWhiteSpace(listedModel) ? "未知设备" : listedModel,
+                Model = model ?? GetDefaultModel(status),
                 Status = status,
-                ConnectionType = (serial.Contains('.') || serial.Contains(':')) ? "Wireless" : "USB"
+                ConnectionType = IsNetworkSerial(serial) ? "Wireless" : "USB"
             };
 
-            if (status.Equals("device", StringComparison.OrdinalIgnoreCase))
+            if (status.Equals("device", StringComparison.OrdinalIgnoreCase) && model == null)
             {
-                // Query device model
-                if (string.IsNullOrWhiteSpace(listedModel))
+                var modelResult = await RunAdbCommandDetailedAsync(1000, "-s", serial, "shell", "getprop", "ro.product.model");
+                if (!string.IsNullOrEmpty(modelResult.Stdout) && !IsAdbErrorOutput(modelResult.Stdout))
                 {
-                    var modelResult = await RunAdbCommandDetailedAsync(1000, "-s", serial, "shell", "getprop", "ro.product.model");
-                    if (!string.IsNullOrEmpty(modelResult.Stdout) && !IsAdbErrorOutput(modelResult.Stdout))
-                    {
-                        device.Model = modelResult.Stdout.Trim();
-                    }
+                    device.Model = modelResult.Stdout.Trim();
                 }
-            }
-            else if (status.Equals("unauthorized", StringComparison.OrdinalIgnoreCase))
-            {
-                device.Model = "未授权设备";
-            }
-            else
-            {
-                device.Model = "离线设备";
             }
 
             return device;
         }
 
-        private static string? ExtractListedModel(string deviceLine)
+        private static string GetDefaultModel(string status)
         {
-            var match = Regex.Match(deviceLine, @"(?:^|\s)model:([^\s]+)");
-            return match.Success ? match.Groups[1].Value.Replace('_', ' ') : null;
+            return status.ToLowerInvariant() switch
+            {
+                "device" => "Android 设备",
+                "unauthorized" => "未授权设备",
+                "no permissions" => "无权限设备",
+                "offline" => "离线设备",
+                _ => "未知设备"
+            };
         }
 
         private static bool IsAdbErrorOutput(string output)
         {
             return output.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
                 || output.StartsWith("Error running ADB command:", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool IsDeviceStatus(string status)
-        {
-            return status.Equals("device", StringComparison.OrdinalIgnoreCase)
-                || status.Equals("unauthorized", StringComparison.OrdinalIgnoreCase)
-                || status.Equals("offline", StringComparison.OrdinalIgnoreCase)
-                || status.Equals("recovery", StringComparison.OrdinalIgnoreCase)
-                || status.Equals("sideload", StringComparison.OrdinalIgnoreCase)
-                || status.Equals("bootloader", StringComparison.OrdinalIgnoreCase);
         }
 
         public async Task<string> CaptureScreenAsBase64Async(string serial)

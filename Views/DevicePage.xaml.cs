@@ -12,6 +12,7 @@ namespace ScrcpyGui.Views
     public sealed partial class DevicePage : Page
     {
         public DeviceViewModel ViewModel { get; }
+        private bool _followLog = true;
 
         public DevicePage()
         {
@@ -31,11 +32,13 @@ namespace ScrcpyGui.Views
         public Visibility BoolToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
         public Visibility IsListEmpty(int count) => count == 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility IsListNotEmpty(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility IsLogEmpty(string? text) => string.IsNullOrEmpty(text) ? Visibility.Visible : Visibility.Collapsed;
 
         private void DevicePage_Loaded(object sender, RoutedEventArgs e)
         {
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
             ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+            _followLog = true;
             ScrollLogToBottom();
         }
 
@@ -51,7 +54,24 @@ namespace ScrcpyGui.Views
                 return;
             }
 
-            DispatcherQueue.TryEnqueue(ScrollLogToBottom);
+            if (string.IsNullOrEmpty(ViewModel.LogOutput))
+            {
+                _followLog = true;
+                return;
+            }
+
+            if (_followLog)
+            {
+                DispatcherQueue.TryEnqueue(ScrollLogToBottom);
+            }
+        }
+
+        private void LogScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+        {
+            if (!e.IsIntermediate)
+            {
+                _followLog = LogScrollViewer.ScrollableHeight - LogScrollViewer.VerticalOffset <= 24;
+            }
         }
 
         private void ScrollLogToBottom()

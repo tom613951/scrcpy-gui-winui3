@@ -1,9 +1,11 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Xaml.Controls;
 using ScrcpyGui.Models;
 using ScrcpyGui.Services;
 
@@ -26,9 +28,14 @@ namespace ScrcpyGui.ViewModels
         private double _wirelessPort = 5555;
         private string _pairingCode = string.Empty;
         private string _wirelessStatusMessage = string.Empty;
+        private InfoBarSeverity _wirelessStatusSeverity = InfoBarSeverity.Informational;
+        private string _pairingStatusMessage = string.Empty;
+        private InfoBarSeverity _pairingStatusSeverity = InfoBarSeverity.Informational;
+        private string _deviceAttentionMessage = string.Empty;
         private bool _isBinariesMissing = false;
         private bool _isMirroring = false;
         private string _terminalInput = string.Empty;
+        private double _pairingPort = double.NaN;
 
         public ObservableCollection<AdbDevice> Devices
         {
@@ -44,6 +51,7 @@ namespace ScrcpyGui.ViewModels
                 if (SetProperty(ref _selectedDevice, value))
                 {
                     NotifyMirroringCommandStates();
+                    UpdateDeviceAttention();
                 }
             }
         }
@@ -51,8 +59,16 @@ namespace ScrcpyGui.ViewModels
         public bool IsRefreshing
         {
             get => _isRefreshing;
-            set => SetProperty(ref _isRefreshing, value);
+            set
+            {
+                if (SetProperty(ref _isRefreshing, value))
+                {
+                    OnPropertyChanged(nameof(IsNotRefreshing));
+                }
+            }
         }
+
+        public bool IsNotRefreshing => !IsRefreshing;
 
         public string LogOutput
         {
@@ -81,8 +97,62 @@ namespace ScrcpyGui.ViewModels
         public string WirelessStatusMessage
         {
             get => _wirelessStatusMessage;
-            set => SetProperty(ref _wirelessStatusMessage, value);
+            set
+            {
+                if (SetProperty(ref _wirelessStatusMessage, value))
+                {
+                    OnPropertyChanged(nameof(HasWirelessStatus));
+                }
+            }
         }
+
+        public InfoBarSeverity WirelessStatusSeverity
+        {
+            get => _wirelessStatusSeverity;
+            set => SetProperty(ref _wirelessStatusSeverity, value);
+        }
+
+        public bool HasWirelessStatus => !string.IsNullOrWhiteSpace(WirelessStatusMessage);
+
+        public string PairingStatusMessage
+        {
+            get => _pairingStatusMessage;
+            set
+            {
+                if (SetProperty(ref _pairingStatusMessage, value))
+                {
+                    OnPropertyChanged(nameof(HasPairingStatus));
+                }
+            }
+        }
+
+        public InfoBarSeverity PairingStatusSeverity
+        {
+            get => _pairingStatusSeverity;
+            set => SetProperty(ref _pairingStatusSeverity, value);
+        }
+
+        public bool HasPairingStatus => !string.IsNullOrWhiteSpace(PairingStatusMessage);
+
+        public double PairingPort
+        {
+            get => _pairingPort;
+            set => SetProperty(ref _pairingPort, value);
+        }
+
+        public string DeviceAttentionMessage
+        {
+            get => _deviceAttentionMessage;
+            set
+            {
+                if (SetProperty(ref _deviceAttentionMessage, value))
+                {
+                    OnPropertyChanged(nameof(HasDeviceAttention));
+                }
+            }
+        }
+
+        public bool HasDeviceAttention => !string.IsNullOrWhiteSpace(DeviceAttentionMessage);
 
         public bool IsBinariesMissing
         {
@@ -160,7 +230,7 @@ namespace ScrcpyGui.ViewModels
         public IRelayCommand ClearLogCommand { get; }
         public IAsyncRelayCommand KillAdbCommand { get; }
         public IAsyncRelayCommand RunTerminalCommand { get; }
-        public IRelayCommand StopMirroringCommand { get; }
+        public IAsyncRelayCommand StopMirroringCommand { get; }
         public IAsyncRelayCommand SendToAiCommand { get; }
 
         private readonly AiService _aiService;
@@ -178,9 +248,9 @@ namespace ScrcpyGui.ViewModels
             _pathService = pathService;
             _aiService = aiService;
 
-            RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync);
+            RefreshDevicesCommand = new AsyncRelayCommand(() => RefreshDevicesAsync(clearWirelessStatus: true));
             StartMirroringCommand = new AsyncRelayCommand(StartMirroringAsync, CanStartMirroring);
-            StopMirroringCommand = new RelayCommand(StopMirroring, () => IsMirroring);
+            StopMirroringCommand = new AsyncRelayCommand(StopMirroringAsync, () => IsMirroring);
             WirelessConnectCommand = new AsyncRelayCommand(WirelessConnectAsync);
             WirelessPairCommand = new AsyncRelayCommand(WirelessPairAsync);
             ClearLogCommand = new RelayCommand(() => LogOutput = string.Empty);
@@ -199,10 +269,16 @@ namespace ScrcpyGui.ViewModels
         {
             IsBinariesMissing = !_pathService.BinariesExist;
             NotifyMirroringCommandStates();
+            UpdateDeviceAttention();
         }
 
-        private async Task RefreshDevicesAsync()
+        private async Task RefreshDevicesAsync(bool clearWirelessStatus = false)
         {
+            if (clearWirelessStatus)
+            {
+                ClearWirelessStatusMessages();
+            }
+
             IsRefreshing = true;
             CheckBinaries();
             
@@ -261,6 +337,8 @@ namespace ScrcpyGui.ViewModels
             {
                 SelectedDevice = null;
             }
+
+            UpdateDeviceAttention();
         }
 
         private async Task StartMirroringAsync()
@@ -300,10 +378,21 @@ namespace ScrcpyGui.ViewModels
 
         private bool CanStartMirroring()
         {
-            return SelectedDevice?.IsAuthorized == true && !IsBinariesMissing && !IsMirroring;
+            if (SelectedDevice == null || IsBinariesMissing || IsMirroring)
+            {
+                return false;
+            }
+
+            // OTG drives USB directly and does not require ADB authorization.
+            if (_settingsService.Settings.OtgMode)
+            {
+                return SelectedDevice.ConnectionType.Equals("USB", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return SelectedDevice.IsAuthorized;
         }
 
-        private void StopMirroring()
+        private async Task StopMirroringAsync()
         {
             var process = _scrcpyProcess;
             if (process == null)
@@ -320,8 +409,37 @@ namespace ScrcpyGui.ViewModels
                     return;
                 }
 
-                AppendLog("正在停止 scrcpy 进程...");
-                process.Kill(entireProcessTree: true);
+                AppendLog("正在请求 scrcpy 正常退出...");
+                if (process.CloseMainWindow())
+                {
+                    var exited = await Task.Run(() =>
+                    {
+                        try
+                        {
+                            return process.WaitForExit(3000);
+                        }
+                        catch
+                        {
+                            return true;
+                        }
+                    });
+
+                    if (exited)
+                    {
+                        return;
+                    }
+
+                    AppendLog("scrcpy 未在 3 秒内退出，正在结束进程...");
+                }
+                else
+                {
+                    AppendLog("未找到可关闭的 scrcpy 窗口，正在结束进程...");
+                }
+
+                if (ReferenceEquals(_scrcpyProcess, process) && !process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
             }
             catch (Exception ex)
             {
@@ -332,7 +450,40 @@ namespace ScrcpyGui.ViewModels
 
         public void Shutdown()
         {
-            StopMirroring();
+            var process = _scrcpyProcess;
+            if (process == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(1500) && !process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+            finally
+            {
+                ClearMirroringProcess();
+            }
         }
 
         private void ClearMirroringProcess()
@@ -344,54 +495,107 @@ namespace ScrcpyGui.ViewModels
 
         private async Task WirelessConnectAsync()
         {
-            if (string.IsNullOrEmpty(WirelessIpAddress))
+            if (string.IsNullOrWhiteSpace(WirelessIpAddress))
             {
-                WirelessStatusMessage = "请输入 IP 地址";
+                SetWirelessStatus("请输入设备 IP 地址，例如 192.168.1.100。", InfoBarSeverity.Warning);
                 return;
             }
 
-            WirelessStatusMessage = "正在连接...";
             if (!TryGetWirelessPort(out var port))
             {
                 return;
             }
 
+            SetWirelessStatus("正在连接...", InfoBarSeverity.Informational);
             var result = await _adbService.ConnectWirelessAsync(WirelessIpAddress.Trim(), port);
-            WirelessStatusMessage = result;
-            
+            if (string.IsNullOrWhiteSpace(result))
+            {
+                result = "ADB 未返回连接结果，请检查 IP、端口与网络后重试。";
+            }
+
+            var succeeded = result.Contains("connected to", StringComparison.OrdinalIgnoreCase) &&
+                            !result.Contains("failed", StringComparison.OrdinalIgnoreCase) &&
+                            !result.Contains("unable", StringComparison.OrdinalIgnoreCase) &&
+                            !result.Contains("cannot", StringComparison.OrdinalIgnoreCase);
+            SetWirelessStatus(result, succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+
             await RefreshDevicesAsync();
         }
 
         private async Task WirelessPairAsync()
         {
-            if (string.IsNullOrEmpty(WirelessIpAddress) || string.IsNullOrEmpty(PairingCode))
+            if (string.IsNullOrWhiteSpace(WirelessIpAddress) || string.IsNullOrWhiteSpace(PairingCode))
             {
-                WirelessStatusMessage = "请输入 IP 地址和配对码";
+                SetPairingStatus("请输入上方 IP 地址、设备显示的配对端口和配对码。", InfoBarSeverity.Warning);
                 return;
             }
 
-            WirelessStatusMessage = "正在配对...";
-            if (!TryGetWirelessPort(out var port))
+            if (!TryGetPairingPort(out var port))
             {
                 return;
             }
 
+            SetPairingStatus("正在配对...", InfoBarSeverity.Informational);
             var result = await _adbService.PairWirelessAsync(WirelessIpAddress.Trim(), port, PairingCode.Trim());
-            WirelessStatusMessage = result;
+            if (string.IsNullOrWhiteSpace(result))
+            {
+                result = "ADB 未返回配对结果，请确认配对码与端口后重试。";
+            }
+
+            var succeeded = result.Contains("successfully paired", StringComparison.OrdinalIgnoreCase) ||
+                            (result.Contains("paired to", StringComparison.OrdinalIgnoreCase) &&
+                             !result.Contains("failed", StringComparison.OrdinalIgnoreCase));
+            SetPairingStatus(result, succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
         }
 
         private bool TryGetWirelessPort(out int port)
         {
             port = 0;
 
-            if (double.IsNaN(WirelessPort) || WirelessPort < 1 || WirelessPort > 65535)
+            if (double.IsNaN(WirelessPort) || double.IsInfinity(WirelessPort) ||
+                WirelessPort < 1 || WirelessPort > 65535 || WirelessPort != Math.Floor(WirelessPort))
             {
-                WirelessStatusMessage = "请输入 1-65535 之间的端口";
+                SetWirelessStatus("请输入 1-65535 之间的整数端口（默认 5555）。", InfoBarSeverity.Warning);
                 return false;
             }
 
             port = (int)WirelessPort;
             return true;
+        }
+
+        private bool TryGetPairingPort(out int port)
+        {
+            port = 0;
+
+            if (double.IsNaN(PairingPort) || double.IsInfinity(PairingPort) ||
+                PairingPort < 1 || PairingPort > 65535 || PairingPort != Math.Floor(PairingPort))
+            {
+                SetPairingStatus("请输入设备无线调试页面显示的配对端口（1-65535）。", InfoBarSeverity.Warning);
+                return false;
+            }
+
+            port = (int)PairingPort;
+            return true;
+        }
+
+        private void SetWirelessStatus(string message, InfoBarSeverity severity)
+        {
+            WirelessStatusSeverity = severity;
+            WirelessStatusMessage = message;
+        }
+
+        private void SetPairingStatus(string message, InfoBarSeverity severity)
+        {
+            PairingStatusSeverity = severity;
+            PairingStatusMessage = message;
+        }
+
+        private void ClearWirelessStatusMessages()
+        {
+            WirelessStatusSeverity = InfoBarSeverity.Informational;
+            WirelessStatusMessage = string.Empty;
+            PairingStatusSeverity = InfoBarSeverity.Informational;
+            PairingStatusMessage = string.Empty;
         }
 
         public async Task PushFileOrInstallApkAsync(string filePath)
@@ -425,6 +629,7 @@ namespace ScrcpyGui.ViewModels
 
         private async Task KillAdbAsync()
         {
+            ClearWirelessStatusMessages();
             IsRefreshing = true;
             AppendLog("正在重启 ADB 服务...");
 
@@ -589,6 +794,37 @@ namespace ScrcpyGui.ViewModels
             StartMirroringCommand.NotifyCanExecuteChanged();
             StopMirroringCommand.NotifyCanExecuteChanged();
             SendToAiCommand?.NotifyCanExecuteChanged();
+        }
+
+        private void UpdateDeviceAttention()
+        {
+            if (_settingsService.Settings.OtgMode)
+            {
+                DeviceAttentionMessage = SelectedDevice != null &&
+                    !SelectedDevice.ConnectionType.Equals("USB", StringComparison.OrdinalIgnoreCase)
+                    ? "OTG 模式仅支持 USB 设备：请选择 USB 设备，或关闭 OTG 模式后再使用无线投屏。"
+                    : string.Empty;
+                return;
+            }
+
+            var noPermissions = Devices.FirstOrDefault(d => d.Status.Equals("no permissions", StringComparison.OrdinalIgnoreCase));
+            if (noPermissions != null)
+            {
+                DeviceAttentionMessage = $"设备“{noPermissions.Model}”缺少 ADB 访问权限：请检查 USB 驱动并重新插拔设备；Linux 需配置 udev 规则或将用户加入 plugdev 组。";
+                return;
+            }
+
+            var unauthorized = Devices.FirstOrDefault(d => d.Status.Equals("unauthorized", StringComparison.OrdinalIgnoreCase));
+            if (unauthorized != null)
+            {
+                DeviceAttentionMessage = $"设备“{unauthorized.Model}”尚未授权：请在设备上确认 USB 调试授权，然后刷新设备列表。";
+                return;
+            }
+
+            var offline = Devices.FirstOrDefault(d => d.Status.Equals("offline", StringComparison.OrdinalIgnoreCase));
+            DeviceAttentionMessage = offline != null
+                ? $"设备“{offline.Model}”已离线：请重新连接 USB，或重新执行无线连接。"
+                : string.Empty;
         }
 
         private void AppendAiLog(string message)

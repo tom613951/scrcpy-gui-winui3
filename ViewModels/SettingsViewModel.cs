@@ -68,12 +68,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.VideoBuffer;
             set
             {
-                if (Settings.VideoBuffer != (int)value)
+                var normalized = NormalizeNumber(value, 0, 1000);
+                if (Settings.VideoBuffer != normalized)
                 {
-                    Settings.VideoBuffer = (int)value;
-                    OnPropertyChanged();
+                    Settings.VideoBuffer = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -82,12 +83,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.MaxSize;
             set
             {
-                if (Settings.MaxSize != (int)value)
+                var normalized = NormalizeNumber(value, 0, 1920);
+                if (Settings.MaxSize != normalized)
                 {
-                    Settings.MaxSize = (int)value;
-                    OnPropertyChanged();
+                    Settings.MaxSize = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -141,12 +143,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.MaxFps;
             set
             {
-                if (Settings.MaxFps != (int)value)
+                var normalized = NormalizeNumber(value, 0, 120);
+                if (Settings.MaxFps != normalized)
                 {
-                    Settings.MaxFps = (int)value;
-                    OnPropertyChanged();
+                    Settings.MaxFps = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -201,6 +204,7 @@ namespace ScrcpyGui.ViewModels
                 {
                     Settings.RecordScreen = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasRecordingConflict));
                     _settingsService.SaveSettings();
                 }
             }
@@ -208,17 +212,24 @@ namespace ScrcpyGui.ViewModels
 
         public string RecordFormat
         {
-            get => Settings.RecordFormat;
+            get => string.Equals(Settings.RecordFormat?.Trim(), "mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "mp4";
             set
             {
-                if (Settings.RecordFormat != value)
+                var normalized = value?.Trim().ToLowerInvariant() == "mkv" ? "mkv" : "mp4";
+                if (Settings.RecordFormat != normalized)
                 {
-                    Settings.RecordFormat = value;
+                    Settings.RecordFormat = normalized;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasRecordingConflict));
                     _settingsService.SaveSettings();
                 }
             }
         }
+
+        public bool HasRecordingConflict =>
+            Settings.RecordScreen &&
+            string.Equals(Settings.RecordFormat, "mp4", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Settings.Codec?.Trim(), "vp8", StringComparison.OrdinalIgnoreCase);
 
         public bool OtgMode
         {
@@ -229,10 +240,15 @@ namespace ScrcpyGui.ViewModels
                 {
                     Settings.OtgMode = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(IsOtgMode));
+                    OnPropertyChanged(nameof(IsNotOtgMode));
                     _settingsService.SaveSettings();
                 }
             }
         }
+
+        public bool IsOtgMode => Settings.OtgMode;
+        public bool IsNotOtgMode => !Settings.OtgMode;
 
         public bool KeepOnTop
         {
@@ -313,12 +329,22 @@ namespace ScrcpyGui.ViewModels
         // Session Mode
         public string SessionMode
         {
-            get => Settings.SessionMode;
+            get
+            {
+                var normalized = Settings.SessionMode?.Trim().ToLowerInvariant();
+                return normalized is "camera" or "desktop" ? normalized : "mirror";
+            }
             set
             {
-                if (Settings.SessionMode != value)
+                var normalized = value?.Trim().ToLowerInvariant();
+                if (normalized is not ("mirror" or "camera" or "desktop"))
                 {
-                    Settings.SessionMode = value;
+                    normalized = "mirror";
+                }
+
+                if (Settings.SessionMode != normalized)
+                {
+                    Settings.SessionMode = normalized;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsCameraMode));
                     OnPropertyChanged(nameof(IsDesktopMode));
@@ -378,15 +404,56 @@ namespace ScrcpyGui.ViewModels
         // Codec
         public string Codec
         {
-            get => Settings.Codec;
+            get => Settings.Codec ?? string.Empty;
             set
             {
-                if (Settings.Codec != value)
+                var normalized = value?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (normalized is not ("" or "h264" or "h265" or "av1" or "vp8" or "vp9"))
                 {
-                    Settings.Codec = value;
+                    normalized = string.Empty;
+                }
+
+                if (Settings.Codec != normalized)
+                {
+                    Settings.Codec = normalized;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(CodecIndex));
+                    OnPropertyChanged(nameof(HasRecordingConflict));
                     _settingsService.SaveSettings();
                 }
+            }
+        }
+
+        public int CodecIndex
+        {
+            get => Settings.Codec?.Trim().ToLowerInvariant() switch
+            {
+                "h264" => 1,
+                "h265" => 2,
+                "av1" => 3,
+                "vp8" => 4,
+                "vp9" => 5,
+                _ => 0
+            };
+            set
+            {
+                var normalized = value switch
+                {
+                    1 => "h264",
+                    2 => "h265",
+                    3 => "av1",
+                    4 => "vp8",
+                    5 => "vp9",
+                    _ => string.Empty
+                };
+                if (Settings.Codec != normalized)
+                {
+                    Settings.Codec = normalized;
+                    OnPropertyChanged(nameof(Codec));
+                    OnPropertyChanged(nameof(HasRecordingConflict));
+                    _settingsService.SaveSettings();
+                }
+                OnPropertyChanged();
             }
         }
 
@@ -425,13 +492,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.CameraZoom;
             set
             {
-                var normalized = double.IsNaN(value) || value <= 0 ? 1.0 : Math.Round(value, 2);
+                var normalized = double.IsNaN(value) || double.IsInfinity(value) || value <= 0 ? 1.0 : Math.Round(value, 2);
                 if (Math.Abs(Settings.CameraZoom - normalized) > 0.001)
                 {
                     Settings.CameraZoom = normalized;
-                    OnPropertyChanged();
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -487,12 +554,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.VdWidth;
             set
             {
-                if (Settings.VdWidth != (int)value)
+                var normalized = NormalizeNumber(value, 0, 7680);
+                if (Settings.VdWidth != normalized)
                 {
-                    Settings.VdWidth = (int)value;
-                    OnPropertyChanged();
+                    Settings.VdWidth = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -502,12 +570,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.VdHeight;
             set
             {
-                if (Settings.VdHeight != (int)value)
+                var normalized = NormalizeNumber(value, 0, 7680);
+                if (Settings.VdHeight != normalized)
                 {
-                    Settings.VdHeight = (int)value;
-                    OnPropertyChanged();
+                    Settings.VdHeight = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -517,12 +586,13 @@ namespace ScrcpyGui.ViewModels
             get => Settings.VdDpi;
             set
             {
-                if (Settings.VdDpi != (int)value)
+                var normalized = NormalizeNumber(value, 0, 1000);
+                if (Settings.VdDpi != normalized)
                 {
-                    Settings.VdDpi = (int)value;
-                    OnPropertyChanged();
+                    Settings.VdDpi = normalized;
                     _settingsService.SaveSettings();
                 }
+                OnPropertyChanged();
             }
         }
 
@@ -544,17 +614,43 @@ namespace ScrcpyGui.ViewModels
         // BackgroundColor
         public string BackgroundColor
         {
-            get => Settings.BackgroundColor;
+            get => Settings.BackgroundColor ?? string.Empty;
             set
             {
                 if (Settings.BackgroundColor != value)
                 {
                     Settings.BackgroundColor = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasBackgroundColorError));
                     _settingsService.SaveSettings();
                 }
             }
         }
+
+        public bool HasBackgroundColorError =>
+            !string.IsNullOrWhiteSpace(Settings.BackgroundColor) &&
+            !ScrcpySettings.IsValidHexColor(Settings.BackgroundColor);
+
+        // Scrcpy 5.1+: custom virtual display name
+        public string VdName
+        {
+            get => Settings.VdName ?? string.Empty;
+            set
+            {
+                var normalized = value ?? string.Empty;
+                if (!string.Equals(Settings.VdName, normalized, StringComparison.Ordinal))
+                {
+                    Settings.VdName = normalized;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasVdNameError));
+                    _settingsService.SaveSettings();
+                }
+            }
+        }
+
+        public bool HasVdNameError =>
+            !string.IsNullOrWhiteSpace(Settings.VdName) &&
+            !ScrcpySettings.IsValidVirtualDisplayName(Settings.VdName);
         // AI Settings
         public string AiBaseUrl
         {
@@ -612,6 +708,15 @@ namespace ScrcpyGui.ViewModels
             }
         }
 
+        private static int NormalizeNumber(double value, int min, int max)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                return min;
+            }
 
+            var rounded = (int)Math.Round(value, MidpointRounding.AwayFromZero);
+            return Math.Clamp(rounded, min, max);
+        }
     }
 }

@@ -15,22 +15,22 @@
 
         <!-- Page Header -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="16" Margin="0,0,0,16">
-            <Button Click="BackButton_Click" Style="{ThemeResource NavigationBackButtonNormalStyle}" VerticalAlignment="Center" />
+            <Button Click="BackButton_Click" Style="{ThemeResource NavigationBackButtonNormalStyle}" VerticalAlignment="Center"
+                    ToolTipService.ToolTip="返回设备列表" AutomationProperties.Name="返回设备列表" />
             <StackPanel Spacing="4">
                 <TextBlock Text="系统设置" Style="{ThemeResource TitleTextBlockStyle}" FontWeight="SemiBold" />
-                <TextBlock Text="配置 scrcpy 投屏属性与应用程序运行路径" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Text="配置 scrcpy 投屏属性与运行路径；更改会自动保存" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </StackPanel>
 
         <!-- Scrollable Settings Groups -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="24" Padding="0,0,16,24">
-                
 
                 <!-- Group 0: Session Mode -->
                 <StackPanel Spacing="8">
                     <TextBlock Text="投屏模式" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
-                    
+
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -39,73 +39,98 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="4">
                                 <TextBlock Text="运行模式" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="选择投屏内容（屏幕、相机、桌面）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="选择投屏内容（屏幕、相机、虚拟桌面）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedValue="{x:Bind ViewModel.SessionMode, Mode=TwoWay}" SelectedValuePath="Tag">
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                      SelectedValue="{x:Bind ViewModel.SessionMode, Mode=TwoWay}" SelectedValuePath="Tag"
+                                      AutomationProperties.Name="投屏运行模式">
                                 <ComboBoxItem Content="屏幕镜像 (Mirror)" Tag="mirror" />
                                 <ComboBoxItem Content="相机投屏 (Camera)" Tag="camera" />
                                 <ComboBoxItem Content="虚拟桌面 (Desktop)" Tag="desktop" />
                             </ComboBox>
                         </Grid>
                     </Border>
-                    
+
+                    <InfoBar IsOpen="{x:Bind ViewModel.IsOtgMode, Mode=OneWay}" IsClosable="False" Severity="Informational"
+                             Title="OTG 键鼠模式已开启"
+                             Message="OTG 会通过 USB 直接模拟键鼠，不显示投屏画面；视频、音频、录制、窗口和 UHID 设置不会生效，且仅支持 USB 设备。" />
+
                     <!-- Camera Mode Specific Settings -->
-                    <StackPanel Spacing="8" Visibility="{x:Bind BoolToVisibility(ViewModel.IsCameraMode), Mode=OneWay}">
+                    <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch"
+                                    Visibility="{x:Bind BoolToVisibility(ViewModel.IsCameraMode), Mode=OneWay}">
+                    <StackPanel Spacing="8">
                         <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="相机模式专属配置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                
-                                <TextBox Header="Camera ID" Text="{x:Bind ViewModel.CameraId, Mode=TwoWay}" PlaceholderText="留空则自动选择" />
-                                <TextBox Header="相机画面比例 (Aspect Ratio)" Text="{x:Bind ViewModel.CameraAr, Mode=TwoWay}" PlaceholderText="例如 16:9, 4:3" />
-                                <NumberBox Header="相机变焦 (Zoom)" Value="{x:Bind ViewModel.CameraZoom, Mode=TwoWay}" Minimum="1" SmallChange="0.1" LargeChange="0.5" SpinButtonPlacementMode="Inline" />
-                                <ComboBox Header="画面旋转方向" HorizontalAlignment="Stretch" SelectedIndex="{x:Bind ViewModel.CameraOrientationIndex, Mode=TwoWay}">
+
+                                <TextBox Header="Camera ID" Text="{x:Bind ViewModel.CameraId, Mode=TwoWay}" PlaceholderText="留空则自动选择" AutomationProperties.Name="相机 ID" />
+                                <TextBox Header="相机画面比例 (Aspect Ratio)" Text="{x:Bind ViewModel.CameraAr, Mode=TwoWay}" PlaceholderText="例如 16:9、4:3、1.6 或 sensor" AutomationProperties.Name="相机画面比例" />
+                                <NumberBox Header="相机变焦 (Zoom)" Value="{x:Bind ViewModel.CameraZoom, Mode=TwoWay}" Minimum="1" SmallChange="0.1" LargeChange="0.5" SpinButtonPlacementMode="Inline" AutomationProperties.Name="相机变焦" />
+                                <ComboBox Header="画面旋转方向" HorizontalAlignment="Stretch" SelectedIndex="{x:Bind ViewModel.CameraOrientationIndex, Mode=TwoWay}" AutomationProperties.Name="相机画面旋转方向">
                                     <ComboBoxItem Content="原生方向 (0°)" />
                                     <ComboBoxItem Content="顺时针旋转 90°" />
                                     <ComboBoxItem Content="旋转 180°" />
                                     <ComboBoxItem Content="顺时针旋转 270°" />
                                 </ComboBox>
-                                <ToggleSwitch Header="开启闪光灯 (Torch)" IsOn="{x:Bind ViewModel.CameraTorch, Mode=TwoWay}" />
+                                <ToggleSwitch Header="开启闪光灯 (Torch)" IsOn="{x:Bind ViewModel.CameraTorch, Mode=TwoWay}" AutomationProperties.Name="相机闪光灯" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
+                    </ContentControl>
 
                     <!-- Desktop Mode Specific Settings -->
-                    <StackPanel Spacing="8" Visibility="{x:Bind BoolToVisibility(ViewModel.IsDesktopMode), Mode=OneWay}">
+                    <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch"
+                                    Visibility="{x:Bind BoolToVisibility(ViewModel.IsDesktopMode), Mode=OneWay}">
+                    <StackPanel Spacing="8">
                         <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="虚拟桌面专属配置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                
-                                <NumberBox Header="桌面宽度 (px)" Value="{x:Bind ViewModel.VdWidth, Mode=TwoWay}" SpinButtonPlacementMode="Inline" />
-                                <NumberBox Header="桌面高度 (px)" Value="{x:Bind ViewModel.VdHeight, Mode=TwoWay}" SpinButtonPlacementMode="Inline" />
-                                <NumberBox Header="DPI (缩放)" Value="{x:Bind ViewModel.VdDpi, Mode=TwoWay}" SpinButtonPlacementMode="Inline" />
-                                <ToggleSwitch Header="动态显示调整 (Flex Display)" IsOn="{x:Bind ViewModel.FlexDisplay, Mode=TwoWay}" />
-                                <TextBox Header="背景颜色 (Hex)" Text="{x:Bind ViewModel.BackgroundColor, Mode=TwoWay}" PlaceholderText="#222222" />
+
+                                <NumberBox Header="桌面宽度 (px)" Minimum="0" Maximum="7680" SmallChange="60" Value="{x:Bind ViewModel.VdWidth, Mode=TwoWay}" SpinButtonPlacementMode="Inline" AutomationProperties.Name="虚拟桌面宽度" />
+                                <NumberBox Header="桌面高度 (px)" Minimum="0" Maximum="7680" SmallChange="60" Value="{x:Bind ViewModel.VdHeight, Mode=TwoWay}" SpinButtonPlacementMode="Inline" AutomationProperties.Name="虚拟桌面高度" />
+                                <NumberBox Header="DPI (缩放)" Minimum="0" Maximum="1000" SmallChange="10" Value="{x:Bind ViewModel.VdDpi, Mode=TwoWay}" SpinButtonPlacementMode="Inline" AutomationProperties.Name="虚拟桌面 DPI" />
+                                <ToggleSwitch Header="动态显示调整 (Flex Display)" IsOn="{x:Bind ViewModel.FlexDisplay, Mode=TwoWay}" AutomationProperties.Name="动态显示调整" />
+
+                                <StackPanel Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="虚拟显示器名称 (--vd-name)" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                            <TextBlock Text="scrcpy v5.1+" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontSize="10" FontWeight="Bold" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBox Text="{x:Bind ViewModel.VdName, Mode=TwoWay}" PlaceholderText="例如 Work-Desk_01（留空使用默认名称）" HorizontalAlignment="Stretch" AutomationProperties.Name="虚拟显示器名称" />
+                                    <TextBlock Text="为 scrcpy 创建的虚拟显示器命名，便于在系统显示设置中区分；名称不能包含空格或特殊符号，留空时使用默认名称 scrcpy。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="名称包含 scrcpy 服务端禁止的字符：不能有空格、引号、分号、斜杠、反斜杠、括号、星号等；请改用字母、数字、中文、连字符或下划线。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap"
+                                               Visibility="{x:Bind BoolToVisibility(ViewModel.HasVdNameError), Mode=OneWay}" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
+                    </ContentControl>
                 </StackPanel>
 
                 <!-- Group 1: Performance & Quality -->
-                <StackPanel Spacing="8">
+                <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="8">
                     <TextBlock Text="性能与分辨率" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
-                    
-                    <!-- Card: Hardware Decoding (scrcpy 5.0+) -->
+
+                    <!-- Card: Hardware Decoding -->
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="220" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="硬件解码 (Hardware Decoding)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                     <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4" Padding="6,2">
-                                        <TextBlock Text="scrcpy v5.0+" Foreground="White" FontSize="10" FontWeight="Bold" />
+                                        <TextBlock Text="scrcpy v5.0+" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontSize="10" FontWeight="Bold" />
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="利用电脑 GPU 硬件加速解码视频流，CPU 占用降低达 10 倍，减少功耗与发热（scrcpy v5.0.1 已修复 Windows 下 H.265 硬解花屏问题）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="利用电脑 GPU 硬件加速解码视频流，降低 CPU 占用与功耗；scrcpy v5.1 改进了每次会话的硬解回退与 Windows 稳定性。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.HwdecIndex, Mode=TwoWay}">
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.HwdecIndex, Mode=TwoWay}" AutomationProperties.Name="硬件解码模式">
                                 <ComboBoxItem Content="自动 (Auto - 优先硬件加速)" />
                                 <ComboBoxItem Content="D3D11VA (Windows 硬件加速)" />
                                 <ComboBoxItem Content="禁用 (Disabled - 强制软解)" />
@@ -113,18 +138,18 @@
                         </Grid>
                     </Border>
 
-                    <!-- Card: Video Buffer (scrcpy 5.0+) -->
+                    <!-- Card: Video Buffer -->
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="220" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="视频缓冲延迟 (ms)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="为视频流添加缓冲毫秒数，增加缓冲可减少 Wi-Fi 丢帧与画面卡顿（0 = 实时零缓冲）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="为视频流添加缓冲毫秒数，增加缓冲可减少 Wi-Fi 丢帧与画面卡顿（0 = 实时零缓冲）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <NumberBox Grid.Column="1" Minimum="0" Maximum="1000" SmallChange="20" LargeChange="100" Value="{x:Bind ViewModel.VideoBuffer, Mode=TwoWay}" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" />
+                            <NumberBox Grid.Column="1" Minimum="0" Maximum="1000" SmallChange="20" LargeChange="100" Value="{x:Bind ViewModel.VideoBuffer, Mode=TwoWay}" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" AutomationProperties.Name="视频缓冲延迟" />
                         </Grid>
                     </Border>
 
@@ -135,11 +160,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="200" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="最大分辨率限制" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="限制投屏视频画面的最大宽度和高度（0 = 使用安卓设备原生分辨率）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="限制投屏视频画面的最大宽度和高度（0 = 使用安卓设备原生分辨率）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Slider Grid.Column="1" Minimum="0" Maximum="1920" StepFrequency="120" Value="{x:Bind ViewModel.MaxSize, Mode=TwoWay}" Header="{x:Bind GetMaxSizeHeader(ViewModel.MaxSize), Mode=OneWay}" />
+                            <Slider Grid.Column="1" Minimum="0" Maximum="1920" StepFrequency="120" Value="{x:Bind ViewModel.MaxSize, Mode=TwoWay}" Header="{x:Bind GetMaxSizeHeader(ViewModel.MaxSize), Mode=OneWay}" AutomationProperties.Name="最大分辨率限制" />
                         </Grid>
                     </Border>
 
@@ -150,11 +175,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="200" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="视频码率 (Bitrate)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="较高的码率可以提供更清晰的画面，但对 USB 传输或 Wi-Fi 带宽要求更高" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="较高的码率可以提供更清晰的画面，但对 USB 传输或 Wi-Fi 带宽要求更高" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.BitrateIndex, Mode=TwoWay}">
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.BitrateIndex, Mode=TwoWay}" AutomationProperties.Name="视频码率">
                                 <ComboBoxItem Content="2M" />
                                 <ComboBoxItem Content="4M" />
                                 <ComboBoxItem Content="8M" />
@@ -171,14 +196,13 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="200" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="帧率限制 (FPS)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="限制投屏画面的最高帧率（0 = 无限制）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="限制投屏画面的最高帧率（0 = 无限制）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Slider Grid.Column="1" Minimum="0" Maximum="120" StepFrequency="15" Value="{x:Bind ViewModel.MaxFps, Mode=TwoWay}" Header="{x:Bind GetMaxFpsHeader(ViewModel.MaxFps), Mode=OneWay}" />
+                            <Slider Grid.Column="1" Minimum="0" Maximum="120" StepFrequency="15" Value="{x:Bind ViewModel.MaxFps, Mode=TwoWay}" Header="{x:Bind GetMaxFpsHeader(ViewModel.MaxFps), Mode=OneWay}" AutomationProperties.Name="最高帧率" />
                         </Grid>
                     </Border>
-
 
                     <!-- Card: Codec -->
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
@@ -187,11 +211,18 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="200" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="视频编码器 (Codec)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="可根据设备情况更改视频编码格式，例如输入 vp9 获得更好兼容性" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="默认 H.264 延迟更低；H.265、AV1 画质更高但需设备编码器支持" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Codec, Mode=TwoWay}" PlaceholderText="例如 h264, h265, av1, vp9" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.CodecIndex, Mode=TwoWay}" AutomationProperties.Name="视频编码器">
+                                <ComboBoxItem Content="自动 (默认 H.264)" />
+                                <ComboBoxItem Content="H.264" />
+                                <ComboBoxItem Content="H.265 / HEVC" />
+                                <ComboBoxItem Content="AV1" />
+                                <ComboBoxItem Content="VP8" />
+                                <ComboBoxItem Content="VP9" />
+                            </ComboBox>
                         </Grid>
                     </Border>
 
@@ -202,17 +233,19 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="忽略视频编码器约束" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="如果设备投屏频繁因分辨率或视频编码器限制报错，可尝试开启此选项" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="如果设备投屏频繁因分辨率或视频编码器限制报错，可尝试开启此选项" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.IgnoreEncoderConstraints, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.IgnoreEncoderConstraints, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="忽略视频编码器约束" />
                         </Grid>
                     </Border>
-                </StackPanel>
+                    </StackPanel>
+                </ContentControl>
 
-                <!-- Group 2: Android Stay Awake & Audio -->
-                <StackPanel Spacing="8">
+                <!-- Group 2: Audio & Power -->
+                <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="8">
                     <TextBlock Text="设备音频与电源管理" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
 
                     <!-- Card: Disable Audio -->
@@ -222,11 +255,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="禁用音频传输" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="关闭从安卓设备到电脑的音频同步传输（投屏时保持电脑静音）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="关闭从安卓设备到电脑的音频同步传输（投屏时保持电脑静音）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.DisableAudio, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.DisableAudio, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="禁用音频传输" />
                         </Grid>
                     </Border>
 
@@ -237,11 +270,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="自动关闭设备屏幕" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="投屏启动后，自动关闭手机/平板的物理屏幕，以节省电量并防止烧屏" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="投屏启动后，自动关闭手机/平板的物理屏幕，以节省电量并防止烧屏" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.TurnScreenOff, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.TurnScreenOff, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="自动关闭设备屏幕" />
                         </Grid>
                     </Border>
 
@@ -252,78 +285,146 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="防止设备自动休眠" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="投屏时强制保持安卓设备为唤醒状态" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="投屏时强制保持安卓设备为唤醒状态" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.StayAwake, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.StayAwake, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="防止设备自动休眠" />
                         </Grid>
                     </Border>
-                </StackPanel>
+                    </StackPanel>
+                </ContentControl>
 
-                <!-- Group 3: Keyboard/Mouse OTG & Display -->
+                <!-- Group 3: Recording -->
+                <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="8">
+                    <TextBlock Text="录制" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+
+                    <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                        <StackPanel Spacing="14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="启动投屏时同步录制" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="录制文件保存到系统“视频”文件夹，文件名自动附加时间戳；停止投屏时会先请求 scrcpy 正常退出，以便写完录制文件。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.RecordScreen, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="启动投屏时同步录制" />
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="200" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="录制容器格式" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="MP4 兼容性更广；需要 VP8 视频编码时请选择 MKV" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                          SelectedValue="{x:Bind ViewModel.RecordFormat, Mode=TwoWay}" SelectedValuePath="Tag"
+                                          IsEnabled="{x:Bind ViewModel.RecordScreen, Mode=OneWay}" AutomationProperties.Name="录制容器格式">
+                                    <ComboBoxItem Content="MP4 (.mp4)" Tag="mp4" />
+                                    <ComboBoxItem Content="Matroska (.mkv)" Tag="mkv" />
+                                </ComboBox>
+                            </Grid>
+
+                            <InfoBar IsOpen="{x:Bind ViewModel.HasRecordingConflict, Mode=OneWay}" IsClosable="False" Severity="Warning"
+                                     Title="录制格式与视频编码不兼容"
+                                     Message="MP4 容器不支持 VP8 视频，请改用 MKV 容器或选择其他视频编码。" />
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </ContentControl>
+
+                <!-- Group 4: Keyboard/Mouse OTG & Display -->
                 <StackPanel Spacing="8">
                     <TextBlock Text="窗口与输入控制" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
 
-                    <!-- Card: HID Keyboard -->
-                    <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="UHID 物理键盘模拟 (HID Keyboard)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="使用 UHID 协议直连设备，跳过安卓输入法，支持系统级快捷键（需连接 USB）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.HidKeyboard, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
-                        </Grid>
-                    </Border>
+                    <ContentControl IsEnabled="{x:Bind ViewModel.IsNotOtgMode, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                        <!-- Card: HID Keyboard -->
+                        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="UHID 物理键盘模拟 (HID Keyboard)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="通过设备 UHID 模拟物理键盘，绕过输入法并支持系统级快捷键（桌面与镜像模式可用；部分旧设备可能受权限限制）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.HidKeyboard, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="UHID 物理键盘模拟" />
+                            </Grid>
+                        </Border>
 
-                    <!-- Card: HID Mouse -->
-                    <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="UHID 物理鼠标模拟 (HID Mouse)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="使用 UHID 协议直连设备，捕获鼠标原始移动事件，适合打游戏（需连接 USB）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.HidMouse, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
-                        </Grid>
-                    </Border>
+                        <!-- Card: HID Mouse -->
+                        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="UHID 物理鼠标模拟 (HID Mouse)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="通过设备 UHID 捕获鼠标原始移动事件，适合游戏等相对指针场景（桌面与镜像模式可用）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.HidMouse, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="UHID 物理鼠标模拟" />
+                            </Grid>
+                        </Border>
 
-                    <!-- Card: Keep On Top -->
-                    <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="投屏窗口置顶" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="保持投屏画面窗口始终置于电脑其他窗口最前端" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.KeepOnTop, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
-                        </Grid>
-                    </Border>
+                        <!-- Card: Keep On Top -->
+                        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="投屏窗口置顶" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="保持投屏画面窗口始终置于电脑其他窗口最前端" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.KeepOnTop, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="投屏窗口置顶" />
+                            </Grid>
+                        </Border>
 
-                    <!-- Card: Fullscreen -->
-                    <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="以全屏模式启动" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="投屏窗口启动时直接进入全屏状态" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.Fullscreen, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
-                        </Grid>
-                    </Border>
+                        <!-- Card: Fullscreen -->
+                        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="以全屏模式启动" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="投屏窗口启动时直接进入全屏状态" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.Fullscreen, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="以全屏模式启动" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Card: Background Color -->
+                        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="220" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Text="窗口背景颜色 (Hex)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="留黑边或全屏时的窗口底色，适用于镜像、相机与虚拟桌面；留空使用 scrcpy 默认深灰" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                    <TextBox Text="{x:Bind ViewModel.BackgroundColor, Mode=TwoWay}" PlaceholderText="#222222" AutomationProperties.Name="窗口背景颜色" />
+                                    <TextBlock Text="请输入 3 位或 6 位十六进制颜色，例如 #567 或 #222222。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap"
+                                               Visibility="{x:Bind BoolToVisibility(ViewModel.HasBackgroundColorError), Mode=OneWay}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        </StackPanel>
+                    </ContentControl>
 
                     <!-- Card: OTG Mode -->
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
@@ -332,16 +433,16 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" Margin="0,0,16,0">
                                 <TextBlock Text="OTG 键鼠模式 (仅 HID)" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="仅将电脑键鼠输入模拟为物理 USB 键鼠直连设备，不显示投屏画面（仅限 USB 连接）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="仅将电脑键鼠输入模拟为物理 USB 键鼠直连设备，不显示投屏画面（仅限 USB 连接，无需 ADB 授权）" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.OtgMode, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" />
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.OtgMode, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" MinWidth="0" AutomationProperties.Name="OTG 键鼠模式" />
                         </Grid>
                     </Border>
                 </StackPanel>
 
-                <!-- Group 4: AI Copilot Settings -->
+                <!-- Group 5: AI Copilot Settings -->
                 <StackPanel Spacing="8">
                     <TextBlock Text="AI Agent 与大模型配置" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
 
@@ -349,24 +450,24 @@
                         <StackPanel Spacing="16">
                             <StackPanel Spacing="4">
                                 <TextBlock Text="大模型参数" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="用于驱动多模态 Android 代理，必须支持视觉（Vision）能力" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="用于驱动多模态 Android 代理，必须支持视觉（Vision）能力" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
 
-                            <TextBox Header="Base URL" Text="{x:Bind ViewModel.AiBaseUrl, Mode=TwoWay}" PlaceholderText="例如 https://api.openai.com/v1" />
-                            <PasswordBox Header="API Key" Password="{x:Bind ViewModel.AiApiKey, Mode=TwoWay}" PlaceholderText="sk-..." />
-                            <TextBox Header="模型名称 (Model)" Text="{x:Bind ViewModel.AiModelName, Mode=TwoWay}" PlaceholderText="例如 gpt-5.5 或 gemini-3.5-flash" />
+                            <TextBox Header="Base URL" Text="{x:Bind ViewModel.AiBaseUrl, Mode=TwoWay}" PlaceholderText="例如 https://api.openai.com/v1" AutomationProperties.Name="AI Base URL" />
+                            <PasswordBox Header="API Key" Password="{x:Bind ViewModel.AiApiKey, Mode=TwoWay}" PlaceholderText="sk-..." AutomationProperties.Name="AI API Key" />
+                            <TextBox Header="模型名称 (Model)" Text="{x:Bind ViewModel.AiModelName, Mode=TwoWay}" PlaceholderText="例如 gpt-5.5 或 gemini-3.5-flash" AutomationProperties.Name="AI 模型名称" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
-                <!-- Group 5: Paths & Custom parameters -->
+                <!-- Group 6: Paths & Custom parameters -->
                 <StackPanel Spacing="8">
                     <TextBlock Text="系统路径与命令行自定义" Style="{ThemeResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
 
                     <!-- Card: Custom Path Textbox -->
-                    <Border CornerRadius="8" BorderThickness="1" 
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" 
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" 
+                    <Border CornerRadius="8" BorderThickness="1"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             Padding="16">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="12">
@@ -374,8 +475,8 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox Header="scrcpy 目录路径" Text="{x:Bind ViewModel.CustomScrcpyPath, Mode=TwoWay}" PlaceholderText="例如 C:\tools\scrcpy-win64" HorizontalAlignment="Stretch" />
-                                <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseButton_Click">
+                                <TextBox Header="scrcpy 目录路径" Text="{x:Bind ViewModel.CustomScrcpyPath, Mode=TwoWay}" PlaceholderText="例如 C:\tools\scrcpy-win64" HorizontalAlignment="Stretch" AutomationProperties.Name="scrcpy 目录路径" />
+                                <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseButton_Click" ToolTipService.ToolTip="选择 scrcpy 目录" AutomationProperties.Name="浏览 scrcpy 目录">
                                     <SymbolIcon Symbol="Folder" />
                                 </Button>
                             </Grid>
@@ -385,8 +486,8 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox Header="自定义 adb.exe 路径（选填）" Text="{x:Bind ViewModel.CustomAdbPath, Mode=TwoWay}" PlaceholderText="留空则默认使用 scrcpy 目录下的 adb.exe" HorizontalAlignment="Stretch" />
-                                <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseAdbButton_Click">
+                                <TextBox Header="自定义 adb.exe 路径（选填）" Text="{x:Bind ViewModel.CustomAdbPath, Mode=TwoWay}" PlaceholderText="留空则默认使用 scrcpy 目录下的 adb.exe" HorizontalAlignment="Stretch" AutomationProperties.Name="自定义 adb.exe 路径" />
+                                <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseAdbButton_Click" ToolTipService.ToolTip="选择 adb.exe" AutomationProperties.Name="浏览 adb.exe">
                                     <SymbolIcon Symbol="Document" />
                                 </Button>
                             </Grid>
@@ -395,10 +496,10 @@
 
                     <!-- Card: Custom CLI Args -->
                     <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="16">
-                        <TextBox Header="附加命令行参数" Text="{x:Bind ViewModel.CustomArguments, Mode=TwoWay}" PlaceholderText="例如 --turn-screen-off --no-audio" HorizontalAlignment="Stretch" />
+                        <TextBox Header="附加命令行参数" Text="{x:Bind ViewModel.CustomArguments, Mode=TwoWay}" PlaceholderText="例如 --turn-screen-off --no-audio" HorizontalAlignment="Stretch" AutomationProperties.Name="附加命令行参数" />
                     </Border>
                 </StackPanel>
-                
+
             </StackPanel>
         </ScrollViewer>
     </Grid>

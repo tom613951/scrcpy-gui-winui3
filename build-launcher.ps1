@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
-dotnet publish ScrcpyGui.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -o $publishDir --no-build
+dotnet publish ScrcpyGui.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -o $publishDir
 if ($LASTEXITCODE -ne 0) {
     Write-Host "❌ 发布失败！" -ForegroundColor Red
     exit 1
@@ -59,8 +59,10 @@ if (Test-Path "$publishDir\settings.json") {
     Remove-Item "$publishDir\settings.json" -Force
 }
 
-# 裁剪冗余的非中英多国语言包 (精简 ~15MB 原始体积与几百个文件)
-Get-ChildItem $publishDir -Directory | Where-Object { $_.Name -notmatch "^(zh|en)" } | Remove-Item -Recurse -Force
+# 仅裁剪冗余的非中英语言资源目录，保留 Assets、Microsoft.UI.Xaml 等运行资源
+Get-ChildItem $publishDir -Directory | Where-Object {
+    $_.Name -match "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" -and $_.Name -notmatch "^(zh|en)"
+} | Remove-Item -Recurse -Force
 
 # 4. 打包便携目录为标准 ZIP 资源
 Write-Host "2/4 正在高压缩便携目录 (极限 Deflate)..." -ForegroundColor Cyan

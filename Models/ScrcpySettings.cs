@@ -5,6 +5,9 @@ namespace ScrcpyGui.Models
 {
     public class ScrcpySettings
     {
+        // scrcpy v5.1 server.c rejects these characters in server params passed through adb shell.
+        private const string ForbiddenVdNameCharacters = " ;'\"*$?&`#\\|<>[]{}()!~\r\n";
+
         public int MaxSize { get; set; } = 0; // 0 = native
         public string Bitrate { get; set; } = "8M"; // 2M, 4M, 8M, 16M
         public int MaxFps { get; set; } = 0; // 0 = unlimited
@@ -49,6 +52,8 @@ namespace ScrcpyGui.Models
         public int VdDpi { get; set; } = 420;
         public bool FlexDisplay { get; set; } = false;
         public string BackgroundColor { get; set; } = string.Empty;
+        // Scrcpy 5.1+: custom virtual display name (default "scrcpy" when empty)
+        public string VdName { get; set; } = string.Empty;
 
         // AI Copilot Settings
         public string AiBaseUrl { get; set; } = string.Empty;
@@ -58,10 +63,15 @@ namespace ScrcpyGui.Models
         public string GetArguments(string serial)
         {
             var args = new System.Text.StringBuilder();
+            var sessionMode = SessionMode?.Trim().ToLowerInvariant() ?? "mirror";
+            if (sessionMode is not ("mirror" or "camera" or "desktop"))
+            {
+                sessionMode = "mirror";
+            }
             
             if (!string.IsNullOrEmpty(serial))
             {
-                args.Append($"-s \"{serial}\" ");
+                args.Append($"-s {QuoteArgument(serial)} ");
             }
 
             if (OtgMode)
@@ -129,11 +139,20 @@ namespace ScrcpyGui.Models
             {
                 var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 var userVideosDir = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-                var recordPath = System.IO.Path.Combine(userVideosDir, $"scrcpy_record_{timestamp}.{RecordFormat}");
-                args.Append($"--record \"{recordPath}\" ");
+                if (string.IsNullOrWhiteSpace(userVideosDir))
+                {
+                    userVideosDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                }
+                if (string.IsNullOrWhiteSpace(userVideosDir))
+                {
+                    userVideosDir = AppContext.BaseDirectory;
+                }
+                var recordFormat = string.Equals(RecordFormat?.Trim(), "mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "mp4";
+                var recordPath = System.IO.Path.Combine(userVideosDir, $"scrcpy_record_{timestamp}.{recordFormat}");
+                args.Append($"--record {QuoteArgument(recordPath)} ");
             }
 
-            if (SessionMode == "camera")
+            if (sessionMode == "camera")
             {
                 args.Append("--video-source=camera ");
                 
@@ -155,7 +174,7 @@ namespace ScrcpyGui.Models
                 if (CameraZoom > 0 && Math.Abs(CameraZoom - 1.0) > 0.001)
                     args.Append($"--camera-zoom={CameraZoom.ToString("0.###", CultureInfo.InvariantCulture)} ");
             }
-            else if (SessionMode == "desktop")
+            else if (sessionMode == "desktop")
             {
                 // Scrcpy 3.0+ virtual display uses --new-display[=<width>x<height>[/<dpi>]]
                 if (VdWidth > 0 && VdHeight > 0)
@@ -184,13 +203,22 @@ namespace ScrcpyGui.Models
                 if (FlexDisplay)
                     args.Append("--flex-display ");
 
-                var backgroundColor = BackgroundColor.Trim();
-                if (IsValidHexColor(backgroundColor))
-                    args.Append($"--background-color={backgroundColor} ");
+                var vdName = VdName?.Trim();
+                if (IsValidVirtualDisplayName(vdName))
+                {
+                    args.Append(QuoteArgument("--vd-name=" + vdName));
+                    args.Append(' ');
+                }
             }
 
-            // For Mirror mode Input enhancements
-            if (SessionMode == "mirror")
+            var backgroundColor = BackgroundColor?.Trim() ?? string.Empty;
+            if (IsValidHexColor(backgroundColor))
+            {
+                args.Append($"--background-color={backgroundColor} ");
+            }
+
+            // Camera mode disables all input forwarding, so only emit UHID for display-based modes.
+            if (sessionMode != "camera")
             {
                 if (HidKeyboard)
                     args.Append("--keyboard=uhid ");
@@ -198,9 +226,10 @@ namespace ScrcpyGui.Models
                     args.Append("--mouse=uhid ");
             }
 
-            if (!string.IsNullOrEmpty(Codec))
+            var codec = Codec?.Trim().ToLowerInvariant();
+            if (codec is "h264" or "h265" or "av1" or "vp8" or "vp9")
             {
-                args.Append($"--video-codec={Codec} ");
+                args.Append($"--video-codec={codec} ");
             }
 
             if (IgnoreEncoderConstraints)
@@ -216,29 +245,81 @@ namespace ScrcpyGui.Models
             return args.ToString().Trim();
         }
 
-        private static bool IsValidHexColor(string value)
+        public static bool IsValidHexColor(string? value)
         {
             if (string.IsNullOrWhiteSpace(value))
             {
                 return false;
             }
 
-            var start = value[0] == '#' ? 1 : 0;
-            var length = value.Length - start;
+            var trimmed = value.Trim();
+            var start = trimmed[0] == '#' ? 1 : 0;
+            var length = trimmed.Length - start;
             if (length != 3 && length != 6)
             {
                 return false;
             }
 
-            for (var i = start; i < value.Length; i++)
+            for (var i = start; i < trimmed.Length; i++)
             {
-                if (!Uri.IsHexDigit(value[i]))
+                if (!Uri.IsHexDigit(trimmed[i]))
                 {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        public static bool IsValidVirtualDisplayName(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            return value.Trim().IndexOfAny(ForbiddenVdNameCharacters.ToCharArray()) < 0;
+        }
+
+        // Quotes one Windows command-line argument using the CommandLineToArgvW / CRT rules.
+        public static string QuoteArgument(string value)
+        {
+            var quoted = new System.Text.StringBuilder();
+            quoted.Append('"');
+            var backslashes = 0;
+
+            foreach (var c in value)
+            {
+                if (c == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    quoted.Append('\\', backslashes * 2 + 1);
+                    quoted.Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+
+                if (backslashes > 0)
+                {
+                    quoted.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+
+                quoted.Append(c);
+            }
+
+            if (backslashes > 0)
+            {
+                quoted.Append('\\', backslashes * 2);
+            }
+
+            quoted.Append('"');
+            return quoted.ToString();
         }
     }
 }
