@@ -19,6 +19,7 @@ namespace ScrcpyGui.ViewModels
         private readonly PathService _pathService;
         private Process? _scrcpyProcess;
         private const int MaxLogLength = 100_000;
+        private const int MaxAiLogLength = 100_000;
 
         private ObservableCollection<AdbDevice> _devices = new();
         private AdbDevice? _selectedDevice;
@@ -189,6 +190,10 @@ namespace ScrcpyGui.ViewModels
         private string _aiInputMessage = string.Empty;
         private string _aiLogOutput = string.Empty;
         private bool _isAiThinking = false;
+        private CancellationTokenSource? _aiCancellation;
+        private string _unlockFailureSerial = string.Empty;
+        private DateTime _unlockFailureAt = DateTime.MinValue;
+        private static readonly TimeSpan UnlockRetryCooldown = TimeSpan.FromMinutes(1);
 
         public ObservableCollection<UiChatMessage> AiChatHistory
         {
@@ -217,6 +222,7 @@ namespace ScrcpyGui.ViewModels
                 {
                     OnPropertyChanged(nameof(IsNotAiThinking));
                     SendToAiCommand?.NotifyCanExecuteChanged();
+                    StopAiCommand?.NotifyCanExecuteChanged();
                 }
             }
         }
@@ -232,6 +238,7 @@ namespace ScrcpyGui.ViewModels
         public IAsyncRelayCommand RunTerminalCommand { get; }
         public IAsyncRelayCommand StopMirroringCommand { get; }
         public IAsyncRelayCommand SendToAiCommand { get; }
+        public IRelayCommand StopAiCommand { get; }
 
         private readonly AiService _aiService;
 
@@ -257,6 +264,7 @@ namespace ScrcpyGui.ViewModels
             KillAdbCommand = new AsyncRelayCommand(KillAdbAsync);
             RunTerminalCommand = new AsyncRelayCommand(RunTerminalCommandAsync);
             SendToAiCommand = new AsyncRelayCommand(SendToAiAsync, () => !IsAiThinking && SelectedDevice != null);
+            StopAiCommand = new RelayCommand(StopAi, () => IsAiThinking);
 
             // Initial verification of binaries
             CheckBinaries();
@@ -832,18 +840,33 @@ namespace ScrcpyGui.ViewModels
             App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() => 
             {
                 AiLogOutput += $"[{DateTime.Now:HH:mm:ss}] {message}\n";
+                if (AiLogOutput.Length > MaxAiLogLength)
+                {
+                    AiLogOutput = AiLogOutput[^MaxAiLogLength..];
+                }
             });
         }
 
-        private async Task ExecuteRpaActionsAsync(System.Collections.Generic.List<RpaAction> actions)
+        private async Task<(int Executed, int Failed)> ExecuteRpaActionsAsync(
+            System.Collections.Generic.List<RpaAction> actions,
+            string serial,
+            string? coordinateSpace = null,
+            AdbUiSnapshot? snapshot = null,
+            CancellationToken cancellationToken = default)
         {
-            if (SelectedDevice == null) return;
-            
-            var res = await _adbService.GetScreenResolutionAsync(SelectedDevice.Serial);
-            int screenW = res?.width ?? 1080;
-            int screenH = res?.height ?? 2400;
+            (int width, int height)? res = null;
+            if (snapshot?.Width is not > 0 || snapshot?.Height is not > 0)
+            {
+                res = await _adbService.GetScreenResolutionAsync(serial);
+            }
+            int screenW = snapshot?.Width is > 0 ? snapshot.Width : res?.width ?? 1080;
+            int screenH = snapshot?.Height is > 0 ? snapshot.Height : res?.height ?? 2400;
 
-            if (res.HasValue)
+            if (snapshot?.Width is > 0 && snapshot.Height is > 0)
+            {
+                AppendAiLog($"DOM 界面尺寸：{screenW}x{screenH}");
+            }
+            else if (res.HasValue)
             {
                 AppendAiLog($"设备分辨率：{screenW}x{screenH}");
             }
@@ -852,101 +875,291 @@ namespace ScrcpyGui.ViewModels
                 AppendAiLog($"获取设备分辨率失败，使用默认基准：{screenW}x{screenH}");
             }
 
-            int ToScreenX(double x)
+            if (!string.IsNullOrWhiteSpace(coordinateSpace))
             {
-                if (x <= 1.0) return (int)(x * screenW);
-                if (x > 1000) return (int)x;
-                return (int)(x * screenW / 1000.0);
+                AppendAiLog($"坐标空间：{coordinateSpace}");
             }
 
-            int ToScreenY(double y)
+            var explicitSpace = coordinateSpace?.Trim().ToLowerInvariant();
+            bool explicitPixel = explicitSpace is "pixel" or "pixels" or "absolute";
+            bool explicitRatio = explicitSpace is "ratio" or "proportional";
+            bool explicitNormalized = explicitSpace is "normalized" or "normalised" or "0-1000";
+
+            static bool HasFraction(double value) =>
+                value is > -1 and < 1 && value != Math.Truncate(value);
+
+            bool UsesRatio(RpaAction action)
             {
-                if (y <= 1.0) return (int)(y * screenH);
-                if (y > 1000) return (int)y;
-                return (int)(y * screenH / 1000.0);
+                if (explicitRatio) return true;
+                if (explicitPixel || explicitNormalized) return false;
+                return HasFraction(action.Position?.X ?? 0) ||
+                       HasFraction(action.Position?.Y ?? 0) ||
+                       HasFraction(action.TargetPosition?.X ?? 0) ||
+                       HasFraction(action.TargetPosition?.Y ?? 0);
             }
 
+            bool UsesPixel(RpaAction action)
+            {
+                if (explicitPixel) return true;
+                if (explicitNormalized || explicitRatio) return false;
+                return Math.Abs(action.Position?.X ?? 0) > 1000 ||
+                       Math.Abs(action.Position?.Y ?? 0) > 1000 ||
+                       Math.Abs(action.TargetPosition?.X ?? 0) > 1000 ||
+                       Math.Abs(action.TargetPosition?.Y ?? 0) > 1000;
+            }
+
+            int ToScreenX(double x, bool pixelMode, bool ratioMode)
+            {
+                if (double.IsNaN(x) || double.IsInfinity(x)) return 0;
+                var pixel = pixelMode
+                    ? (int)x
+                    : ratioMode ? (int)(x * screenW) : (int)(x * screenW / 1000.0);
+                return Math.Clamp(pixel, 0, Math.Max(0, screenW - 1));
+            }
+
+            int ToScreenY(double y, bool pixelMode, bool ratioMode)
+            {
+                if (double.IsNaN(y) || double.IsInfinity(y)) return 0;
+                var pixel = pixelMode
+                    ? (int)y
+                    : ratioMode ? (int)(y * screenH) : (int)(y * screenH / 1000.0);
+                return Math.Clamp(pixel, 0, Math.Max(0, screenH - 1));
+            }
+
+            var executedCount = 0;
+            var failedCount = 0;
             foreach (var action in actions)
             {
-                AppendAiLog($"正在执行: {action.Action} {action.Position?.X},{action.Position?.Y} '{action.Text}'");
-
-                string? adbCommand = null;
-                switch (action.Action.ToLower())
+                if (cancellationToken.IsCancellationRequested)
                 {
-                    case "tap":
-                        if (action.Position != null)
+                    break;
+                }
+
+                var actionName = (action.Action ?? string.Empty).Trim().ToLowerInvariant()
+                    .Replace('-', '_')
+                    .Replace(' ', '_');
+                AdbService.AdbShellResult? shellResult = null;
+
+                switch (actionName)
+                {
+                    case "tap_element":
+                        if (snapshot == null || action.Element is not int elementIndex)
                         {
-                            int x = ToScreenX(action.Position.X);
-                            int y = ToScreenY(action.Position.Y);
-                            adbCommand = $"-s {SelectedDevice.Serial} shell input tap {x} {y}";
+                            AppendAiLog("跳过 tap_element：缺少 DOM 或 element 序号。");
+                            break;
                         }
+
+                        var element = snapshot.FindByIndex(elementIndex);
+                        if (element == null)
+                        {
+                            AppendAiLog($"跳过 tap_element：DOM 中不存在元素 [{elementIndex}]。");
+                            break;
+                        }
+                        if (!element.Enabled)
+                        {
+                            AppendAiLog($"跳过 tap_element [{elementIndex}]：元素已禁用。");
+                            break;
+                        }
+
+                        var elementX = Math.Clamp(element.CenterX, 0, Math.Max(0, screenW - 1));
+                        var elementY = Math.Clamp(element.CenterY, 0, Math.Max(0, screenH - 1));
+                        AppendAiLog($"正在执行: tap_element [{elementIndex}] \"{element.Text}\" ({elementX},{elementY})");
+                        shellResult = await _adbService.TapAsync(serial, elementX, elementY);
+                        break;
+                    case "tap_text":
+                        if (snapshot == null)
+                        {
+                            AppendAiLog("跳过 tap_text：当前没有界面 DOM。");
+                            break;
+                        }
+
+                        var textElement = snapshot.FindByText(action.Text);
+                        if (textElement == null || !textElement.Enabled)
+                        {
+                            AppendAiLog($"跳过 tap_text：DOM 中未找到可用文本 \"{action.Text}\"。");
+                            break;
+                        }
+
+                        var textX = Math.Clamp(textElement.CenterX, 0, Math.Max(0, screenW - 1));
+                        var textY = Math.Clamp(textElement.CenterY, 0, Math.Max(0, screenH - 1));
+                        AppendAiLog($"正在执行: tap_text \"{textElement.Text}\" ({textX},{textY})");
+                        shellResult = await _adbService.TapAsync(serial, textX, textY);
+                        break;
+                    case "tap":
+                    case "click":
+                        if (action.Position == null)
+                        {
+                            AppendAiLog("跳过 tap：缺少 position 坐标。");
+                            break;
+                        }
+
+                        var tapRatio = UsesRatio(action);
+                        var tapPixel = UsesPixel(action);
+                        var tapX = ToScreenX(action.Position.X, tapPixel, tapRatio);
+                        var tapY = ToScreenY(action.Position.Y, tapPixel, tapRatio);
+                        AppendAiLog($"正在执行: tap ({tapX},{tapY})");
+                        shellResult = await _adbService.TapAsync(serial, tapX, tapY);
                         break;
                     case "swipe":
-                        if (action.Position != null && action.TargetPosition != null)
+                    case "drag":
+                        if (action.Position == null || action.TargetPosition == null)
                         {
-                            int x1 = ToScreenX(action.Position.X);
-                            int y1 = ToScreenY(action.Position.Y);
-                            int x2 = ToScreenX(action.TargetPosition.X);
-                            int y2 = ToScreenY(action.TargetPosition.Y);
-                            adbCommand = $"-s {SelectedDevice.Serial} shell input swipe {x1} {y1} {x2} {y2}";
+                            AppendAiLog("跳过 swipe：缺少起点或终点坐标。");
+                            break;
                         }
+
+                        var swipeRatio = UsesRatio(action);
+                        var swipePixel = UsesPixel(action);
+                        var startX = ToScreenX(action.Position.X, swipePixel, swipeRatio);
+                        var startY = ToScreenY(action.Position.Y, swipePixel, swipeRatio);
+                        var endX = ToScreenX(action.TargetPosition.X, swipePixel, swipeRatio);
+                        var endY = ToScreenY(action.TargetPosition.Y, swipePixel, swipeRatio);
+                        AppendAiLog($"正在执行: swipe ({startX},{startY}) -> ({endX},{endY})");
+                        shellResult = await _adbService.SwipeAsync(serial, startX, startY, endX, endY);
                         break;
                     case "input_text":
-                        if (!string.IsNullOrEmpty(action.Text))
+                    case "type":
+                    case "text":
+                    case "input":
+                        if (string.IsNullOrEmpty(action.Text))
                         {
-                            var escaped = action.Text
-                                .Replace("\\", "\\\\")
-                                .Replace("'", "\\'")
-                                .Replace("\"", "\\\"")
-                                .Replace("&", "\\&")
-                                .Replace("<", "\\<")
-                                .Replace(">", "\\>")
-                                .Replace(";", "\\;")
-                                .Replace("|", "\\|")
-                                .Replace(" ", "%s");
-                            adbCommand = $"-s {SelectedDevice.Serial} shell input text \"{escaped}\"";
+                            AppendAiLog("跳过 input_text：文本为空。");
+                            break;
                         }
+                        if (RpaActionSafety.ContainsNonAscii(action.Text))
+                        {
+                            AppendAiLog("检测到非 ASCII 字符，将使用 Unicode 输入组件。");
+                        }
+                        AppendAiLog($"正在执行: input_text \"{action.Text}\"");
+                        shellResult = await _adbService.InputTextAsync(serial, action.Text);
                         break;
                     case "keyevent":
-                        if (!string.IsNullOrEmpty(action.Text))
+                    case "key_event":
+                    case "press":
+                        if (!RpaActionSafety.IsValidKeyEvent(action.Text))
                         {
-                            adbCommand = $"-s {SelectedDevice.Serial} shell input keyevent {action.Text}";
+                            AppendAiLog($"跳过 keyevent：非法按键 \"{action.Text}\"。");
+                            break;
                         }
+                        var key = RpaActionSafety.NormalizeKeyEvent(action.Text!);
+                        AppendAiLog($"正在执行: keyevent {key}");
+                        shellResult = await _adbService.KeyEventAsync(serial, key);
+                        break;
+                    case "back":
+                    case "home":
+                    case "enter":
+                        var mappedKey = actionName switch
+                        {
+                            "back" => "KEYCODE_BACK",
+                            "home" => "KEYCODE_HOME",
+                            _ => "KEYCODE_ENTER"
+                        };
+                        AppendAiLog($"正在执行: keyevent {mappedKey}");
+                        shellResult = await _adbService.KeyEventAsync(serial, mappedKey);
+                        break;
+                    default:
+                        AppendAiLog($"跳过不支持的动作: {action.Action}");
                         break;
                 }
 
-                if (!string.IsNullOrEmpty(adbCommand))
+                if (shellResult is { } result)
                 {
-                    var executeResult = await _adbService.ExecuteCommandAsync(adbCommand, 5000);
-                    if (!string.IsNullOrWhiteSpace(executeResult))
+                    if (!string.IsNullOrWhiteSpace(result.Output))
                     {
-                        AppendAiLog($"ADB 输出: {executeResult}");
+                        AppendAiLog($"ADB 输出: {result.Output.Trim()}");
+                    }
+                    if (result.IsSuccess)
+                    {
+                        executedCount++;
+                    }
+                    else
+                    {
+                        AppendAiLog($"ADB 动作失败（退出码 {result.ExitCode}）。");
+                        failedCount++;
                     }
                 }
-                
-                await Task.Delay(1000);
+                else
+                {
+                    failedCount++;
+                }
+
+                await Task.Delay(800, cancellationToken);
             }
+
+            return (executedCount, failedCount);
         }
 
-        private void AddAiChatMessage(string role, string text)
+        private UiChatMessage AddAiChatMessage(string role, string text)
+        {
+            var message = new UiChatMessage { Role = role, Text = text };
+            var dispatcher = App.MainWindowInstance?.DispatcherQueue;
+            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            {
+                dispatcher.TryEnqueue(() => AiChatHistory.Add(message));
+            }
+            else
+            {
+                AiChatHistory.Add(message);
+            }
+            return message;
+        }
+
+        private void UpdateAiChatMessage(UiChatMessage message, string text)
         {
             var dispatcher = App.MainWindowInstance?.DispatcherQueue;
             if (dispatcher != null && !dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(() => AiChatHistory.Add(new UiChatMessage { Role = role, Text = text }));
+                dispatcher.TryEnqueue(() => message.Text = text);
             }
             else
             {
-                AiChatHistory.Add(new UiChatMessage { Role = role, Text = text });
+                message.Text = text;
             }
+        }
+
+        private void StopAi()
+        {
+            _aiCancellation?.Cancel();
+            AppendAiLog("已请求停止 AI 任务...");
+        }
+
+        private async Task<RpaResponse?> CaptureAndAnalyzeVisionAsync(
+            string serial,
+            string userText,
+            string? history,
+            CancellationToken cancellationToken)
+        {
+            AppendAiLog("正在截取屏幕（识图模式）...");
+            var base64Image = await _adbService.CaptureScreenAsBase64Async(serial);
+            if (string.IsNullOrEmpty(base64Image))
+            {
+                AddAiChatMessage("System", "截图失败，请确保设备在线。");
+                return null;
+            }
+
+            AppendAiLog("截图成功，请求视觉模型...");
+            return await _aiService.AnalyzeScreenAndPlanAsync(
+                base64Image,
+                userText,
+                _settingsService.Settings.AiBaseUrl,
+                _settingsService.Settings.AiModelName,
+                _settingsService.Settings.AiApiKey,
+                history,
+                cancellationToken);
         }
 
         private async Task SendToAiAsync()
         {
             if (string.IsNullOrWhiteSpace(AiInputMessage)) return;
-            if (SelectedDevice == null)
+            var targetDevice = SelectedDevice;
+            if (targetDevice == null)
             {
                 AddAiChatMessage("System", "请先连接并选择一台设备。");
+                return;
+            }
+            if (!targetDevice.IsAuthorized)
+            {
+                AddAiChatMessage("System", "当前设备未授权，请先完成 USB 调试授权。");
                 return;
             }
 
@@ -954,34 +1167,243 @@ namespace ScrcpyGui.ViewModels
             AiInputMessage = string.Empty;
             AddAiChatMessage("User", userText);
             IsAiThinking = true;
+            _aiCancellation?.Dispose();
+            _aiCancellation = new CancellationTokenSource();
+            var serial = targetDevice.Serial;
+            var streamLines = new List<string>();
+            UiChatMessage? streamMessage = null;
 
             try
             {
-                AppendAiLog("正在截取屏幕...");
-                var base64Image = await _adbService.CaptureScreenAsBase64Async(SelectedDevice.Serial);
-
-                if (string.IsNullOrEmpty(base64Image))
+                if (!await _adbService.IsScreenOnAsync(serial))
                 {
-                    AddAiChatMessage("System", "截图失败，请确保设备在线。");
-                    return;
+                    AppendAiLog("检测到设备屏幕已关闭，正在尝试唤醒...");
+                    await _adbService.WakeScreenAsync(serial);
+                    await Task.Delay(900);
+                    if (!await _adbService.IsScreenOnAsync(serial))
+                    {
+                        AddAiChatMessage("System", "设备屏幕处于关闭状态，请点亮并解锁设备后重试。");
+                        AppendAiLog("设备屏幕仍未点亮，已取消本次 AI 请求。");
+                        return;
+                    }
+
+                    AppendAiLog("设备屏幕已唤醒。");
                 }
 
-                AppendAiLog($"截图成功，请求 AI...");
-                var response = await _aiService.AnalyzeScreenAndPlanAsync(
-                    base64Image, 
-                    userText, 
-                    _settingsService.Settings.AiBaseUrl, 
-                    _settingsService.Settings.AiModelName,
-                    _settingsService.Settings.AiApiKey);
-
-                AddAiChatMessage("Agent", response.Explanation);
-
-                if (response.Actions != null && response.Actions.Count > 0)
+                if (await _adbService.IsKeyguardLockedAsync(serial))
                 {
+                    var unlockPin = _settingsService.Settings.UnlockPin;
+                    if (!string.IsNullOrWhiteSpace(unlockPin))
+                    {
+                        if (serial == _unlockFailureSerial &&
+                            DateTime.UtcNow - _unlockFailureAt < UnlockRetryCooldown)
+                        {
+                            AddAiChatMessage("System", "自动解锁最近失败，请手动解锁或检查锁屏密码。");
+                            AppendAiLog("自动解锁处于冷却期，已取消本次 AI 请求。");
+                            return;
+                        }
+
+                        AppendAiLog("设备处于锁屏状态，正在尝试使用本机保存的密码解锁...");
+                        if (await _adbService.TryUnlockDeviceAsync(serial, unlockPin))
+                        {
+                            _unlockFailureSerial = string.Empty;
+                            AppendAiLog("设备已解锁。");
+                        }
+                        else
+                        {
+                            _unlockFailureSerial = serial;
+                            _unlockFailureAt = DateTime.UtcNow;
+                            AddAiChatMessage("System", "自动解锁失败，请手动解锁设备后重试。");
+                            AppendAiLog("自动解锁失败，已取消本次 AI 请求。");
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        AddAiChatMessage("System", "设备当前处于锁屏状态，请先在设置中填写锁屏密码或手动解锁。");
+                        AppendAiLog("设备处于锁屏状态，已取消本次 AI 请求。");
+                        return;
+                    }
+                }
+
+                var history = new List<string>();
+                var completed = false;
+                var step = 1;
+                var signatureCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                var cancellationToken = _aiCancellation?.Token ?? CancellationToken.None;
+
+                void AppendStream(string text)
+                {
+                    if (streamMessage == null || string.IsNullOrWhiteSpace(text))
+                    {
+                        return;
+                    }
+
+                    streamLines.Add(text);
+                    UpdateAiChatMessage(streamMessage, string.Join("\n\n", streamLines));
+                }
+
+                string? GetHistory() => history.Count == 0 ? null : string.Join("\n", history.TakeLast(5));
+
+                streamMessage = AddAiChatMessage("Agent", "正在执行...");
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    AppendAiLog($"--- 第 {step} 步 ---");
+                    RpaResponse? response = null;
+                    AdbUiSnapshot? snapshot = null;
+
+                    AppendAiLog("正在读取界面结构（uiautomator dump）...");
+                    snapshot = await _adbService.DumpUiAsync(serial);
+                    if (snapshot != null && snapshot.Nodes.Count > 0)
+                    {
+                        var domText = snapshot.ToPromptText();
+                        AppendAiLog($"已获取界面 DOM：{snapshot.Nodes.Count} 个元素，约 {domText.Length} 字符（不上传截图）");
+                        response = await _aiService.AnalyzeUiAndPlanAsync(
+                            snapshot,
+                            userText,
+                            _settingsService.Settings.AiBaseUrl,
+                            _settingsService.Settings.AiModelName,
+                            _settingsService.Settings.AiApiKey,
+                            GetHistory(),
+                            cancellationToken);
+
+                        if (response.NeedVision)
+                        {
+                            AppendAiLog("DOM 未找到可执行目标，回退到识图模式...");
+                            response = await CaptureAndAnalyzeVisionAsync(serial, userText, GetHistory(), cancellationToken);
+                            snapshot = null;
+                        }
+                    }
+                    else
+                    {
+                        AppendAiLog("界面 DOM 不可用，使用识图模式...");
+                        response = await CaptureAndAnalyzeVisionAsync(serial, userText, GetHistory(), cancellationToken);
+                    }
+
+                    if (response == null)
+                    {
+                        AppendStream("未能获取 AI 响应，任务结束。");
+                        return;
+                    }
+
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(response.Explanation))
+                    {
+                        AppendStream($"步骤 {step}：{response.Explanation}");
+                    }
+
+                    completed = response.Done;
+                    if (response.Actions == null || response.Actions.Count == 0)
+                    {
+                        AppendAiLog(completed ? "模型判定任务完成。" : "模型未返回动作，结束。");
+                        break;
+                    }
+
+                    var actionSignature = string.Join(", ", response.Actions.Select(a =>
+                        $"{a.Action}|{a.Element}|{a.Position?.X},{a.Position?.Y}|{a.TargetPosition?.X},{a.TargetPosition?.Y}|{a.Text}"));
+                    var currentSignature = (snapshot?.ToPromptText() ?? "vision") + "|" + actionSignature;
+                    signatureCounts.TryGetValue(currentSignature, out var signatureCount);
+                    signatureCount++;
+                    signatureCounts[currentSignature] = signatureCount;
+                    if (signatureCount >= 3)
+                    {
+                        AppendAiLog("检测到界面与动作重复出现 3 次，停止以避免死循环。");
+                        AppendStream("检测到界面无变化且动作重复，已停止。");
+                        break;
+                    }
+
                     AppendAiLog($"获取到 {response.Actions.Count} 个动作，开始执行...");
-                    await ExecuteRpaActionsAsync(response.Actions);
-                    AppendAiLog("动作执行完成。");
+                    var result = await ExecuteRpaActionsAsync(
+                        response.Actions,
+                        serial,
+                        response.CoordinateSpace,
+                        snapshot,
+                        cancellationToken);
+                    AppendAiLog($"动作执行完成（成功 {result.Executed}，失败 {result.Failed}）。");
+                    if (result.Executed > 0)
+                    {
+                        history.Add($"步骤 {step}: {Shorten(response.Explanation)} 动作: {actionSignature} (成功 {result.Executed}, 失败 {result.Failed})");
+                    }
+
+                    if (result.Executed == 0 && result.Failed > 0 && snapshot != null)
+                    {
+                        AppendAiLog("DOM 动作全部无法解析，回退到识图模式...");
+                        var fallback = await CaptureAndAnalyzeVisionAsync(serial, userText, GetHistory(), cancellationToken);
+                        if (fallback == null)
+                        {
+                            AppendAiLog("识图回退失败，结束。");
+                            break;
+                        }
+                        if (!string.IsNullOrWhiteSpace(fallback.Explanation))
+                        {
+                            AppendStream($"步骤 {step}（识图回退）：{fallback.Explanation}");
+                        }
+                        completed = fallback.Done;
+                        if (fallback.Actions == null || fallback.Actions.Count == 0)
+                        {
+                            AppendAiLog(fallback.Done ? "识图回退判定任务完成。" : "识图回退未返回动作，结束。");
+                            break;
+                        }
+                        var fallbackResult = await ExecuteRpaActionsAsync(
+                            fallback.Actions,
+                            serial,
+                            fallback.CoordinateSpace,
+                            snapshot: null,
+                            cancellationToken: cancellationToken);
+                        AppendAiLog($"识图动作执行完成（成功 {fallbackResult.Executed}，失败 {fallbackResult.Failed}）。");
+                        if (fallbackResult.Executed > 0)
+                        {
+                            history.Add($"步骤 {step}（识图回退）: {Shorten(fallback.Explanation)} (成功 {fallbackResult.Executed}, 失败 {fallbackResult.Failed})");
+                        }
+                        if (fallbackResult.Executed == 0 && fallbackResult.Failed > 0)
+                        {
+                            break;
+                        }
+                    }
+                    else if (result.Executed == 0 && result.Failed > 0)
+                    {
+                        AppendAiLog("动作全部失败，结束。");
+                        break;
+                    }
+
+                    if (completed)
+                    {
+                        AppendAiLog("模型判定任务完成。");
+                        break;
+                    }
+
+                    step++;
+                    await Task.Delay(700, cancellationToken);
                 }
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    AppendStream("任务已手动停止。");
+                    AppendAiLog("AI 任务已手动停止。");
+                }
+                else if (completed)
+                {
+                    AppendStream("任务完成。");
+                }
+                else
+                {
+                    AppendStream("任务结束。");
+                    AppendAiLog("AI 任务结束。");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (streamMessage != null)
+                {
+                    streamLines.Add("任务已手动停止。");
+                    UpdateAiChatMessage(streamMessage, string.Join("\n\n", streamLines));
+                }
+                AppendAiLog("AI 任务已手动停止。");
             }
             catch (Exception ex)
             {
@@ -990,6 +1412,8 @@ namespace ScrcpyGui.ViewModels
             }
             finally
             {
+                _aiCancellation?.Dispose();
+                _aiCancellation = null;
                 var dispatcher = App.MainWindowInstance?.DispatcherQueue;
                 if (dispatcher != null && !dispatcher.HasThreadAccess)
                 {
@@ -1000,6 +1424,17 @@ namespace ScrcpyGui.ViewModels
                     IsAiThinking = false;
                 }
             }
+        }
+
+        private static string Shorten(string? value, int maxLength = 120)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            var singleLine = value.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return singleLine.Length <= maxLength ? singleLine : singleLine[..maxLength] + "…";
         }
 
     }

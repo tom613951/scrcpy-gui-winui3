@@ -6,7 +6,7 @@
 
 - **适配 scrcpy v5.1**：跟进 v5.1 的虚拟显示器自定义名称（`--vd-name`，仅虚拟桌面模式，名称不得含空格或 shell 特殊字符）、ADB `no permissions` 设备状态识别、每次会话独立的硬解回退与 Windows 稳定性改进；支持 GPU 硬件加速解码（Auto / D3D11VA / 禁用软解）与视频缓冲延迟调节（Video Buffer）。
 - **WinUI 3 界面**：采用 Windows 11 Fluent Design 卡片布局与主题资源，包含加载/成功/错误反馈、键盘可达标签与随窗口高度滚动的侧栏。
-- **多模态 AI 辅助控制**：支持接入具备视觉能力的多模态大模型，通过自然语言指令识别屏幕元素并执行点击、滑动与文本输入。
+- **AI 辅助控制（DOM 优先）**：优先读取 `uiautomator` 界面结构，通过 ADB 按元素序号精确点击、输入与滑动（不上传截图，显著降低 token 与延迟）；仅当 DOM 无法定位目标（游戏、画布、视频等）时才自动回退到截图识图。任务连续多步执行直到模型判定完成或用户手动停止（中间回复合并为一条流式消息，带重复动作保护）；中文/Unicode 文本通过内置 YADB 辅助输入；屏幕关闭自动唤醒，配置锁屏密码后可自动解锁。
 - **自定义组件路径与自动探测**：程序体积轻量，支持优先自动探测同级目录与系统 PATH，或在设置中手动指定 scrcpy 与 adb 路径。
 - **设备与无线连接**：支持 USB 与无线 ADB 连接管理，提供服务重启、退出时关闭后台 ADB 以及 Android 11+ 无线配对（配对端口与连接端口独立填写）；合并同一设备的冗余 mDNS 别名（仅剩 mDNS 时显示短名称），手动刷新或重启 ADB 时清除过期的无线状态提示。
 - **投屏模式**：支持屏幕镜像、相机画面调用（Camera，支持方向旋转与变焦）与虚拟副屏（Desktop）。
@@ -55,3 +55,5 @@ dotnet run --project tests/ScrcpyGui.Tests/ScrcpyGui.Tests.csproj -c Release
 ## 开源协议
 
 本项目采用 [MIT](LICENSE) 协议开源。
+
+内置的 `Assets/Tools/yadb`（v1.1.3，SHA-256 `5274791F…D3C6`）用于 Unicode 文本输入，按 LGPL-3.0 单独分发，来源与许可详见 `Assets/Tools/YADB-NOTICE.txt` 与 `Assets/Tools/YADB-LICENSE.txt`。

@@ -1,0 +1,8 @@
+YADB (https://github.com/ysbing/YADB), version v1.1.3
+File: yadb
+SHA-256: 5274791FD4D915F39621806382980534DDFDB2BFF961037FB9FFEAC0EE00D3C6
+License: GNU Lesser General Public License v3.0 (see YADB-LICENSE.txt)
+
+YADB is bundled as a separate, unmodified command-line helper executable and is
+pushed to the Android device only when Unicode text input is requested. It is
+not linked into ScrcpyGui. Source code is available at the project URL above.

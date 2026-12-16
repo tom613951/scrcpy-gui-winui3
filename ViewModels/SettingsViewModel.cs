@@ -694,6 +694,21 @@ namespace ScrcpyGui.ViewModels
             }
         }
 
+        public string UnlockPin
+        {
+            get => Settings.UnlockPin ?? string.Empty;
+            set
+            {
+                var normalized = value ?? string.Empty;
+                if (!string.Equals(Settings.UnlockPin, normalized, StringComparison.Ordinal))
+                {
+                    Settings.UnlockPin = normalized;
+                    OnPropertyChanged();
+                    _settingsService.SaveSettings();
+                }
+            }
+        }
+
         public bool IgnoreEncoderConstraints
         {
             get => Settings.IgnoreEncoderConstraints;

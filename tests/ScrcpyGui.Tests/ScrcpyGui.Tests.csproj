@@ -8,6 +8,9 @@
 
   <ItemGroup>
     <Compile Include="..\..\Models\ScrcpySettings.cs" Link="Models\ScrcpySettings.cs" />
+    <Compile Include="..\..\Services\AiService.cs" Link="Services\AiService.cs" />
+    <Compile Include="..\..\Services\AdbUi.cs" Link="Services\AdbUi.cs" />
     <Compile Include="..\..\Services\AdbDeviceParser.cs" Link="Services\AdbDeviceParser.cs" />
+    <Compile Include="..\..\Services\RpaActionSafety.cs" Link="Services\RpaActionSafety.cs" />
   </ItemGroup>
 </Project>

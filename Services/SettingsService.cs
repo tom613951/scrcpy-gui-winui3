@@ -34,6 +34,8 @@ namespace ScrcpyGui.Services
                     var settings = JsonSerializer.Deserialize<ScrcpySettings>(json);
                     if (settings != null)
                     {
+                        settings.UnlockPin = SecretProtector.Unprotect(settings.UnlockPin);
+                        settings.AiApiKey = SecretProtector.Unprotect(settings.AiApiKey);
                         return settings;
                     }
                 }
@@ -51,7 +53,11 @@ namespace ScrcpyGui.Services
             try
             {
                 ApplySettings();
-                var json = JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true });
+                var stored = JsonSerializer.Deserialize<ScrcpySettings>(
+                    JsonSerializer.Serialize(Settings)) ?? new ScrcpySettings();
+                stored.UnlockPin = SecretProtector.Protect(Settings.UnlockPin);
+                stored.AiApiKey = SecretProtector.Protect(Settings.AiApiKey);
+                var json = JsonSerializer.Serialize(stored, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(_settingsFilePath, json);
             }
             catch (Exception ex)

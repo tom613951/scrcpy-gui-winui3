@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using ScrcpyGui.Models;
 using ScrcpyGui.Services;
+using ScrcpyGui.ViewModels;
 
 internal static class Program
 {
@@ -275,6 +276,194 @@ internal static class Program
             });
             Check(duplicateMdns.Count == 1 && duplicateMdns.Contains("adb-9d4bdfce-ZZZZZZ._adb-tls-connect._tcp"),
                 "duplicate mDNS-only entries keep one per physical device");
+        });
+
+        Run("AI PNG dimensions are read from the screenshot header", () =>
+        {
+            const string onePixelPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3yAAAAAElFTkSuQmCC";
+            var size = AiService.TryGetPngSize(onePixelPng);
+            Check(size.HasValue && size.Value.width == 1 && size.Value.height == 1, "1x1 PNG parsed");
+
+            var bytes = new byte[24];
+            bytes[0] = 0x89; bytes[1] = 0x50; bytes[2] = 0x4E; bytes[3] = 0x47;
+            bytes[12] = (byte)'I'; bytes[13] = (byte)'H'; bytes[14] = (byte)'D'; bytes[15] = (byte)'R';
+            bytes[16] = 0; bytes[17] = 0; bytes[18] = 0x04; bytes[19] = 0xB0; // 1200
+            bytes[20] = 0; bytes[21] = 0; bytes[22] = 0x0A; bytes[23] = 0x30; // 2608
+            var fake = AiService.TryGetPngSize(Convert.ToBase64String(bytes));
+            Check(fake.HasValue && fake.Value.width == 1200 && fake.Value.height == 2608, "1200x2608 parsed");
+            Check(AiService.TryGetPngSize("not-base64") == null, "invalid base64 rejected");
+        });
+
+        Run("AI message content accepts string and multimodal array", () =>
+        {
+            using var stringDoc = JsonDocument.Parse("{\"content\":\"hello\"}");
+            Check(AiService.ExtractMessageContent(stringDoc.RootElement) == "hello", "string content");
+
+            using var arrayDoc = JsonDocument.Parse("{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]}");
+            Check(AiService.ExtractMessageContent(arrayDoc.RootElement) == "ab", "array content concatenated");
+
+            using var nullDoc = JsonDocument.Parse("{}");
+            Check(AiService.ExtractMessageContent(nullDoc.RootElement) == string.Empty, "missing content");
+        });
+
+        Run("AI response parses coordinate space and action aliases", () =>
+        {
+            const string json = """
+            {
+              "explanation": "test",
+              "coordinate_space": "pixel",
+              "actions": [
+                { "action": "type", "text": "battery" },
+                { "action": "click", "position": { "x": 600, "y": 2405 } }
+              ]
+            }
+            """;
+            var response = JsonSerializer.Deserialize<RpaResponse>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            Check(response != null && response.CoordinateSpace == "pixel", "coordinate space");
+            Check(response!.Actions is { Count: 2 }, "actions parsed");
+            Check(response.Actions![0].Action == "type" && response.Actions[0].Text == "battery", "type alias");
+            Check(response.Actions[1].Action == "click" && response.Actions[1].Position!.Y == 2405, "click alias");
+        });
+
+        Run("AI DOM response accepts string element indexes and need_vision", () =>
+        {
+            const string json = """
+            {
+              "explanation": "need vision",
+              "need_vision": true,
+              "actions": [
+                { "action": "tap_element", "element": "14" }
+              ]
+            }
+            """;
+            var response = JsonSerializer.Deserialize<RpaResponse>(json, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString
+            });
+            Check(response != null && response.NeedVision, "need_vision parsed");
+            Check(response!.Actions is { Count: 1 } && response.Actions[0].Element == 14, "string element index accepted");
+        });
+
+        Run("AI positions accept fractional ratio coordinates", () =>
+        {
+            const string json = """
+            {
+              "explanation": "ratio",
+              "coordinate_space": "ratio",
+              "actions": [
+                { "action": "tap", "position": { "x": 0.5, "y": 0.25 } }
+              ]
+            }
+            """;
+            var response = JsonSerializer.Deserialize<RpaResponse>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            Check(response?.Actions?[0].Position?.X == 0.5, "fractional x parsed");
+            Check(response!.Actions![0].Position!.Y == 0.25, "fractional y parsed");
+        });
+
+        Run("AI done flag and Unicode text quoting", () =>
+        {
+            const string json = """
+            { "explanation": "完成", "done": true, "actions": [] }
+            """;
+            var response = JsonSerializer.Deserialize<RpaResponse>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            Check(response != null && response.Done, "done flag parsed");
+
+            Check(RpaActionSafety.TryQuoteUnicodeText("电池 管理", out var unicode, out _), "Unicode accepted");
+            Check(unicode == "'电池 管理'", "Unicode spaces preserved for YADB");
+            Check(RpaActionSafety.TryQuoteUnicodeText("don't", out var quoted, out _), "quote accepted");
+            Check(quoted == "'don'\\''t'", "Unicode quote escaped");
+            Check(!RpaActionSafety.TryQuoteUnicodeText("a\nb", out _, out _), "newline rejected");
+        });
+
+        Run("Chat message notifies text updates for streaming", () =>
+        {
+            var message = new UiChatMessage { Role = "Agent", Text = "step 1" };
+            var raised = 0;
+            message.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(UiChatMessage.Text))
+                {
+                    raised++;
+                }
+            };
+            message.Text = "step 2";
+            Check(raised == 1 && message.Text == "step 2", "text change notified");
+            message.Text = "step 2";
+            Check(raised == 1, "duplicate text does not notify");
+        });
+
+        Run("UI hierarchy parses editable, clickable and scrollable nodes", () =>
+        {
+            const string xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <hierarchy rotation="0">
+              <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" clickable="false" enabled="true" focused="false" scrollable="false" bounds="[0,0][1200,2608]">
+                <node index="0" text="搜索系统设置项" resource-id="com.android.settings:id/search" class="android.widget.EditText" package="com.android.settings" content-desc="" clickable="true" enabled="true" focused="true" scrollable="false" bounds="[167,155][997,286]" />
+                <node index="1" text="WLAN" resource-id="" class="android.widget.TextView" package="com.android.settings" content-desc="" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[83,300][1117,400]" />
+                <node index="2" text="" resource-id="" class="androidx.recyclerview.widget.RecyclerView" package="com.android.settings" content-desc="" clickable="false" enabled="true" focused="false" scrollable="true" bounds="[0,0][1200,2608]" />
+                <node index="3" text="" resource-id="" class="android.widget.TextView" package="com.android.settings" content-desc="" clickable="false" enabled="true" focused="false" scrollable="false" bounds="[0,0][0,0]" />
+              </node>
+            </hierarchy>
+            """;
+            var snapshot = AdbUiParser.Parse(xml);
+            Check(snapshot != null, "snapshot parsed");
+            Check(snapshot!.Nodes.Count == 3, $"filtered nodes, got {snapshot.Nodes.Count}");
+            Check(snapshot.Nodes[0].Index == 0 && snapshot.Nodes[0].Text == "搜索系统设置项" && snapshot.Nodes[0].Editable, "search node");
+            Check(snapshot.Nodes[1].CenterX == 600 && snapshot.Nodes[1].CenterY == 350, "bounds center");
+            Check(snapshot.Nodes[2].Scrollable, "scrollable container kept");
+            Check(snapshot.FindByText("wlan")?.Index == 1, "text lookup case-insensitive");
+            Check(snapshot.FindByIndex(1)?.Text == "WLAN", "index lookup");
+            Check(snapshot.Width == 1200 && snapshot.Height == 2608, "screen size");
+            var prompt = snapshot.ToPromptText();
+            Check(prompt.Contains("[0] text=\"搜索系统设置项\"") && prompt.Contains("editable"), "prompt includes editable element");
+            Check(!prompt.Contains("TextView\" package"), "prompt has compact element lines");
+        });
+
+        Run("Invalid UI hierarchy is rejected safely", () =>
+        {
+            Check(AdbUiParser.Parse("") == null, "empty");
+            Check(AdbUiParser.Parse("<not-json") == null, "malformed xml");
+            Check(AdbUiParser.Parse("<hierarchy></hierarchy>")?.Nodes.Count == 0, "empty hierarchy");
+        });
+
+        Run("UI hierarchy handles negative bounds and escapes prompt text", () =>
+        {
+            const string xml = """
+            <hierarchy rotation="0">
+              <node index="0" text="&quot;quoted&quot;" resource-id="" class="android.widget.Button" package="com.test" content-desc="" clickable="true" enabled="true" scrollable="false" bounds="[-50,-20][300,320]" />
+              <node index="1" text="Settings" resource-id="" class="android.widget.TextView" package="com.test" content-desc="" clickable="false" enabled="true" scrollable="false" bounds="[0,400][600,500]" />
+              <node index="2" text="Settings" resource-id="" class="android.widget.TextView" package="com.test" content-desc="" clickable="true" enabled="true" scrollable="false" bounds="[0,600][600,700]" />
+            </hierarchy>
+            """;
+            var snapshot = AdbUiParser.Parse(xml);
+            Check(snapshot != null && snapshot.Nodes.Count == 3, "negative bounds node kept");
+            Check(snapshot!.Nodes[0].Left == -50 && snapshot.Nodes[0].CenterX == 125, "negative bounds parsed");
+            Check(snapshot.FindByText("Settings")!.Index == 2, "clickable enabled node preferred");
+            var prompt = snapshot.ToPromptText();
+            Check(prompt.Contains("\\\"quoted\\\""), "quotes escaped in prompt");
+            Check(!prompt.Contains("<screen_dom>"), "prompt does not expose wrapper");
+        });
+
+        Run("RPA action safety rejects shell injection and unsafe text", () =>
+        {
+            Check(RpaActionSafety.IsValidKeyEvent("KEYCODE_HOME"), "named key accepted");
+            Check(RpaActionSafety.IsValidKeyEvent("3"), "numeric key accepted");
+            Check(RpaActionSafety.IsValidKeyEvent("HOME"), "bare key accepted");
+            Check(RpaActionSafety.IsValidKeyEvent("keycode_home"), "lowercase key accepted");
+            Check(!RpaActionSafety.IsValidKeyEvent("HOME; rm -rf /"), "injected key rejected");
+            Check(!RpaActionSafety.IsValidKeyEvent("KEYCODE_HOME;id"), "injected named key rejected");
+            Check(!RpaActionSafety.IsValidKeyEvent("   "), "blank key rejected");
+
+            Check(RpaActionSafety.TryPrepareInputText("battery", out var quoted, out _), "plain text accepted");
+            Check(quoted == "'battery'", "plain text quoted");
+            Check(RpaActionSafety.TryPrepareInputText("hello world", out var spaced, out _), "spaces accepted");
+            Check(spaced == "'hello%sworld'", "space converted to %s inside quotes");
+            Check(RpaActionSafety.TryPrepareInputText("don't; $(id)", out var tricky, out _), "quotes/shell chars accepted as data");
+            Check(tricky.StartsWith("'don'\\''t;") && tricky.EndsWith("'"), "single quote escaped for device shell");
+            Check(!RpaActionSafety.TryPrepareInputText("line1\nline2", out _, out _), "newline rejected");
+            Check(RpaActionSafety.ContainsNonAscii("电池"), "non-ASCII detected");
+            Check(!RpaActionSafety.ContainsNonAscii("battery"), "ASCII accepted");
         });
 
         if (Failures.Count > 0)

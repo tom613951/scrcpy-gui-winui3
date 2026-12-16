@@ -12,7 +12,17 @@ namespace ScrcpyGui.Services
 {
     public class AdbService
     {
+        public readonly record struct AdbShellResult(string Output, int ExitCode)
+        {
+            public bool IsSuccess =>
+                ExitCode == 0 &&
+                !Output.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) &&
+                !Output.StartsWith("Error running ADB command:", StringComparison.OrdinalIgnoreCase);
+        }
+
         private readonly PathService _pathService;
+        private readonly object _unicodeToolLock = new();
+        private readonly HashSet<string> _unicodeToolReady = new(StringComparer.Ordinal);
 
         public AdbService(PathService pathService)
         {
@@ -333,6 +343,286 @@ namespace ScrcpyGui.Services
                 return (width, height);
             }
             return null;
+        }
+
+        public async Task<bool> IsScreenOnAsync(string serial)
+        {
+            var result = await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "dumpsys", "power");
+            var output = result.Stdout;
+            if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+            {
+                return false;
+            }
+
+            var wakefulness = Regex.Match(output, @"mWakefulness=(\w+)");
+            if (wakefulness.Success)
+            {
+                var state = wakefulness.Groups[1].Value;
+                if (state.Equals("Asleep", StringComparison.OrdinalIgnoreCase) ||
+                    state.Equals("Dozing", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            if (Regex.IsMatch(output, @"mScreenOn=false") ||
+                Regex.IsMatch(output, @"mInteractive=false"))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public async Task WakeScreenAsync(string serial)
+        {
+            await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP");
+            await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "wm", "dismiss-keyguard");
+        }
+
+        public async Task<bool> IsKeyguardLockedAsync(string serial)
+        {
+            var result = await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "dumpsys", "window");
+            var output = result.Stdout;
+            if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+            {
+                // Unknown state is treated as locked, so callers never assume an
+                // unlock succeeded just because dumpsys failed.
+                return true;
+            }
+
+            return Regex.IsMatch(output, @"mDreamingLockscreen=true") ||
+                   Regex.IsMatch(output, @"mShowingLockscreen=true") ||
+                   Regex.IsMatch(output, @"isKeyguardShowing=true");
+        }
+
+        public async Task<bool> TryUnlockDeviceAsync(string serial, string? credential)
+        {
+            await RunShellAsync(serial, "input", "keyevent", "KEYCODE_WAKEUP");
+            await RunShellAsync(serial, "wm", "dismiss-keyguard");
+            await Task.Delay(400);
+            if (!await IsKeyguardLockedAsync(serial))
+            {
+                return true;
+            }
+
+            var resolution = await GetScreenResolutionAsync(serial);
+            var width = resolution?.width ?? 1080;
+            var height = resolution?.height ?? 2400;
+            var centerX = (width / 2).ToString();
+            var startY = (int)(height * 0.9);
+            var endY = (int)(height * 0.2);
+            await RunShellAsync(
+                serial,
+                "input", "swipe",
+                centerX, startY.ToString(), centerX, endY.ToString(), "150");
+            await Task.Delay(600);
+
+            if (!await IsKeyguardLockedAsync(serial))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(credential))
+            {
+                return false;
+            }
+
+            if (!RpaActionSafety.ContainsNonAscii(credential) &&
+                RpaActionSafety.TryPrepareInputText(credential, out var asciiQuoted, out _))
+            {
+                await RunShellAsync(serial, "input", "text", asciiQuoted);
+            }
+            else
+            {
+                await InputTextAsync(serial, credential);
+            }
+            await RunShellAsync(serial, "input", "keyevent", "KEYCODE_ENTER");
+            await Task.Delay(1800);
+            return !await IsKeyguardLockedAsync(serial);
+        }
+
+        public async Task<AdbUiSnapshot?> DumpUiAsync(string serial)
+        {
+            var remotePath = $"/data/local/tmp/scrcpy_ui_{DateTime.Now:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}.xml";
+            var dumped = false;
+            for (var attempt = 0; attempt < 2 && !dumped; attempt++)
+            {
+                var dump = await RunAdbCommandDetailedAsync(
+                    12000,
+                    "-s", serial,
+                    "shell", "uiautomator", "dump", remotePath);
+                var dumpOutput = dump.CombinedOutput;
+                dumped = dump.ExitCode == 0 &&
+                         dumpOutput.Contains("dumped", StringComparison.OrdinalIgnoreCase) &&
+                         !dumpOutput.Contains("ERROR:", StringComparison.OrdinalIgnoreCase);
+                if (!dumped && attempt == 0)
+                {
+                    await Task.Delay(500);
+                }
+            }
+
+            if (!dumped)
+            {
+                await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "rm", "-f", remotePath);
+                return null;
+            }
+
+            var read = await RunAdbCommandDetailedAsync(8000, "-s", serial, "exec-out", "cat", remotePath);
+            await RunAdbCommandDetailedAsync(3000, "-s", serial, "shell", "rm", "-f", remotePath);
+            if (read.ExitCode != 0 || string.IsNullOrWhiteSpace(read.Stdout) ||
+                read.Stdout.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return AdbUiParser.Parse(read.Stdout);
+        }
+
+        public async Task<AdbShellResult> RunShellAsync(string serial, params string[] arguments)
+        {
+            if (string.IsNullOrWhiteSpace(serial))
+            {
+                return new AdbShellResult("Error: device serial is empty.", -1);
+            }
+
+            var fullArguments = new List<string> { "-s", serial, "shell" };
+            fullArguments.AddRange(arguments);
+            var result = await RunAdbCommandDetailedAsync(6000, fullArguments.ToArray());
+            return new AdbShellResult(result.CombinedOutput, result.ExitCode ?? -1);
+        }
+
+        public Task<AdbShellResult> TapAsync(string serial, int x, int y)
+        {
+            return RunShellAsync(serial, "input", "tap", x.ToString(), y.ToString());
+        }
+
+        public Task<AdbShellResult> SwipeAsync(string serial, int x1, int y1, int x2, int y2)
+        {
+            return RunShellAsync(
+                serial,
+                "input", "swipe",
+                x1.ToString(), y1.ToString(), x2.ToString(), y2.ToString());
+        }
+
+        public Task<AdbShellResult> KeyEventAsync(string serial, string key)
+        {
+            if (!RpaActionSafety.IsValidKeyEvent(key))
+            {
+                return Task.FromResult(new AdbShellResult($"Error: invalid key event '{key}'.", -1));
+            }
+
+            return RunShellAsync(serial, "input", "keyevent", RpaActionSafety.NormalizeKeyEvent(key));
+        }
+
+        public Task<AdbShellResult> InputTextAsync(string serial, string text)
+        {
+            if (!RpaActionSafety.TryQuoteUnicodeText(text, out var unicodeQuoted, out var quoteError))
+            {
+                return Task.FromResult(new AdbShellResult($"Error: {quoteError}.", -1));
+            }
+
+            return InputUnicodeTextAsync(serial, text, unicodeQuoted);
+        }
+
+        private async Task<AdbShellResult> InputUnicodeTextAsync(
+            string serial,
+            string text,
+            string quoted)
+        {
+            string? unicodeError = null;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var tool = await EnsureUnicodeToolAsync(serial, force: attempt > 0);
+                if (!tool.Success)
+                {
+                    unicodeError = tool.Error;
+                    break;
+                }
+
+                var result = await RunUnicodeInputAsync(serial, quoted);
+                if (IsUnicodeInputSuccess(result))
+                {
+                    return result;
+                }
+
+                unicodeError = $"yadb failed: exit {result.ExitCode}, output: {result.Output.Trim()}";
+                InvalidateUnicodeTool(serial);
+            }
+
+            if (RpaActionSafety.ContainsNonAscii(text))
+            {
+                return new AdbShellResult(
+                    $"Error: Unicode input failed. {unicodeError}",
+                    -1);
+            }
+
+            if (!RpaActionSafety.TryPrepareInputText(text, out var asciiQuoted, out var asciiError))
+            {
+                return new AdbShellResult($"Error: {asciiError}.", -1);
+            }
+
+            return await RunShellAsync(serial, "input", "text", asciiQuoted);
+        }
+
+        private Task<AdbShellResult> RunUnicodeInputAsync(string serial, string quoted)
+        {
+            return RunShellAsync(
+                serial,
+                "app_process",
+                "-Djava.class.path=/data/local/tmp/yadb",
+                "/data/local/tmp",
+                "com.ysbing.yadb.Main",
+                "-keyboard",
+                quoted);
+        }
+
+        private static bool IsUnicodeInputSuccess(AdbShellResult result)
+        {
+            return result.ExitCode == 0 &&
+                   !result.Output.Contains("MainException", StringComparison.OrdinalIgnoreCase) &&
+                   !result.Output.Contains("Exception:", StringComparison.OrdinalIgnoreCase) &&
+                   !result.Output.Contains("Copy text:false", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void InvalidateUnicodeTool(string serial)
+        {
+            lock (_unicodeToolLock)
+            {
+                _unicodeToolReady.Remove(serial);
+            }
+        }
+
+        private async Task<(bool Success, string Error)> EnsureUnicodeToolAsync(string serial, bool force)
+        {
+            lock (_unicodeToolLock)
+            {
+                if (!force && _unicodeToolReady.Contains(serial))
+                {
+                    return (true, string.Empty);
+                }
+            }
+
+            var localPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Tools", "yadb");
+            if (!File.Exists(localPath))
+            {
+                return (false, $"Unicode input helper not found: {localPath}");
+            }
+
+            var push = await RunAdbCommandDetailedAsync(
+                15000,
+                "-s", serial,
+                "push", localPath, "/data/local/tmp/yadb");
+            if (push.ExitCode != 0 || IsAdbErrorOutput(push.Stdout))
+            {
+                return (false, $"adb push yadb failed: {push.CombinedOutput.Trim()}");
+            }
+
+            lock (_unicodeToolLock)
+            {
+                _unicodeToolReady.Add(serial);
+            }
+            return (true, string.Empty);
         }
 
         private sealed class AdbCommandResult

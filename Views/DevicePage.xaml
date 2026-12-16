@@ -365,7 +365,7 @@
                                                         HorizontalAlignment="Left">
                                                     <StackPanel Spacing="4">
                                                         <TextBlock Text="{x:Bind Role}" FontWeight="SemiBold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                        <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                                        <TextBlock Text="{x:Bind Text, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                                     </StackPanel>
                                                 </Border>
                                             </DataTemplate>
@@ -400,6 +400,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0" Text="{x:Bind ViewModel.AiInputMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          PlaceholderText="询问设备状态或输入指令…" IsEnabled="{x:Bind ViewModel.IsNotAiThinking, Mode=OneWay}"
@@ -408,6 +409,14 @@
                                         IsEnabled="{x:Bind ViewModel.IsNotAiThinking, Mode=OneWay}"
                                         ToolTipService.ToolTip="发送指令给 AI" AutomationProperties.Name="发送 AI 指令">
                                     <SymbolIcon Symbol="Send" />
+                                </Button>
+                                <Button Grid.Column="2" Command="{x:Bind ViewModel.StopAiCommand}" Margin="8,0,0,0"
+                                        Visibility="{x:Bind BoolToVisibility(ViewModel.IsAiThinking), Mode=OneWay}"
+                                        ToolTipService.ToolTip="停止当前 AI 任务" AutomationProperties.Name="停止 AI 任务">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <SymbolIcon Symbol="Stop" />
+                                        <TextBlock Text="停止" />
+                                    </StackPanel>
                                 </Button>
                             </Grid>
                         </Grid>

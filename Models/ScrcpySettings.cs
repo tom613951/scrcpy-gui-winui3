@@ -59,6 +59,8 @@ namespace ScrcpyGui.Models
         public string AiBaseUrl { get; set; } = string.Empty;
         public string AiApiKey { get; set; } = string.Empty;
         public string AiModelName { get; set; } = string.Empty;
+        // Optional device lock screen PIN/password for AI auto-unlock. Stored locally only.
+        public string UnlockPin { get; set; } = string.Empty;
 
         public string GetArguments(string serial)
         {
